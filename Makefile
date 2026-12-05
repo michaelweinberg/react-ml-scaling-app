@@ -10,7 +10,8 @@ MINIKUBE := minikube -p $(PROFILE)
 KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down status check-tools docker-up model model-test
+.PHONY: help up down status check-tools docker-up model model-test \
+	pricing-test pricing-image pricing-run
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB), addons and the $(NAMESPACE) namespace"
@@ -18,6 +19,9 @@ help:
 	@echo "make status  show cluster, addon and node state"
 	@echo "make model   retrain the price model and rewrite model/price_model.onnx"
 	@echo "make model-test  check the committed model loads, scores and reproduces"
+	@echo "make pricing-test   run the pricing-api contract tests"
+	@echo "make pricing-image  build the pricing-api container image"
+	@echo "make pricing-run    run the image on localhost:8000 (SCORE_REPEATS=N to raise CPU per request)"
 
 check-tools:
 	@missing=""; \
@@ -80,3 +84,16 @@ model:
 
 model-test:
 	cd model && uv run --frozen pytest -q
+
+SCORE_REPEATS ?= 1
+
+pricing-test:
+	cd pricing-api && uv run --frozen pytest -q
+
+# The build context is the repository root, because the image includes
+# model/price_model.onnx.
+pricing-image:
+	docker build -f pricing-api/Dockerfile -t pricing-api .
+
+pricing-run: pricing-image
+	docker run --rm -p 8000:8000 -e SCORE_REPEATS=$(SCORE_REPEATS) pricing-api

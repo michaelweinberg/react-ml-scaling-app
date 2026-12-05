@@ -62,6 +62,34 @@ make model-test   # load it in ONNX Runtime, score every city and month, check i
 - Days can have exactly equal prices, so pick the cheapest 25% of a month by
   rank (sort and take the first quarter), not by a price threshold.
 
+## Pricing service
+
+`pricing-api/` is a FastAPI service that scores a whole month with the ONNX
+model in one batch and returns the cheapest 25% of days.
+
+```
+make pricing-test    # contract tests
+make pricing-run     # build the image and serve on localhost:8000
+curl 'localhost:8000/prices/low-days?location=LIS&month=2027-03'
+# {"lowPriceDates":["2027-03-02","2027-03-09", ...]}
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /prices/low-days?location=LIS&month=2027-03` | Low-price days. 404 for an unknown location, 422 for a malformed month. |
+| `GET /healthz` | Readiness and liveness probes. |
+| `GET /metrics` | Prometheus: `pricing_requests_total{status}` and the `pricing_request_duration_seconds` histogram. Both cover the low-days endpoint only. |
+
+- There is no cache. Every request runs the model.
+- Days until departure is counted from the current date, so the answer for a
+  location and month is stable within a day but can change overnight.
+- `SCORE_REPEATS` (default 1) is the tuning knob: each request scores the month
+  that many times. It is real CPU work, not a sleep. Measured in the container
+  on the demo laptop: about 1.9 ms of CPU per request at 1, 4 ms at 50, 12 ms
+  at 200 and 55 ms at 1000 (roughly 0.05 ms per repeat). Try it with
+  `make pricing-run SCORE_REPEATS=200`.
+- `MODEL_PATH` overrides where the ONNX file is read from.
+
 ## Layout
 
 ```

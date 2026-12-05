@@ -1,0 +1,6 @@
+# The build context is the repository root; send only what the image needs.
+*
+!pricing-api/pyproject.toml
+!pricing-api/uv.lock
+!pricing-api/main.py
+!model/price_model.onnx
