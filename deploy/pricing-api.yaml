@@ -1,0 +1,145 @@
+# Pricing service: Deployment, Service, Ingress and autoscaler.
+# Applied by `make up`. The image is built locally and loaded into minikube,
+# so it is never pulled from a registry.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-api
+  namespace: travel-demo
+  labels:
+    app: pricing-api
+spec:
+  # No `replicas`: the autoscaler owns the count, and re-applying this file
+  # must not reset it.
+  selector:
+    matchLabels:
+      app: pricing-api
+  template:
+    metadata:
+      labels:
+        app: pricing-api
+    spec:
+      # Fast pod shutdown on scale-down; requests are a few milliseconds long.
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: pricing-api
+          image: pricing-api:latest
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            # CPU cost per request (see README). Starting value; ticket #8
+            # tunes it against the acceptance targets.
+            - name: SCORE_REPEATS
+              value: "200"
+          resources:
+            # Deliberately small (PLAN.md), so one pod saturates at modest
+            # traffic. Request equals limit, so the autoscaler's CPU
+            # percentage is a percentage of what the pod can actually use.
+            requests:
+              cpu: 250m
+              memory: 192Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+          # Startup is slow on a quarter core. Poll every second so a new pod
+          # takes traffic as soon as it can, without loosening the other probes.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # Lenient on purpose: a saturated pod is slow, not dead, and
+          # restarting it would hide the overload the demo is meant to show.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pricing-api
+  namespace: travel-demo
+  labels:
+    app: pricing-api
+spec:
+  selector:
+    app: pricing-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Only /prices is routed. /metrics and /healthz stay inside the cluster, and
+# / is left for the web app.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pricing-api
+  namespace: travel-demo
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /prices
+            pathType: Prefix
+            backend:
+              service:
+                name: pricing-api
+                port:
+                  name: http
+---
+# "After" mode: 1 to 8 replicas. "Before" mode is this same object with
+# maxReplicas patched to 1 (`make pin`, `make autoscale`).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: pricing-api
+  namespace: travel-demo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: pricing-api
+  minReplicas: 1
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    # React at once, and allow 1 to 8 in a single step if the load calls for it.
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 15
+        - type: Percent
+          value: 100
+          periodSeconds: 15
+    # Default is 5 minutes; one minute lets the client see replicas drop.
+    scaleDown:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 15
