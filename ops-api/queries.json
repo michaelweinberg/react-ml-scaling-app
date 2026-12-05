@@ -1,0 +1,25 @@
+{
+  "_comment": "The four PromQL queries the ops page charts. Each returns exactly one series, with a value even when there is no traffic. The 20 s window is four scrapes at the 5 s scrape interval set in deploy/helm/prometheus-values.yaml; keep the two in step. Latency and status are measured inside the pricing pods, so requests that fail before reaching a pod are not counted. Run `make queries` to see current values.",
+  "queries": {
+    "requestsPerSecond": {
+      "unit": "requests/s",
+      "description": "Requests to the low-days endpoint per second, summed over all pricing pods.",
+      "query": "sum(rate(pricing_requests_total[20s])) or vector(0)"
+    },
+    "p95LatencySeconds": {
+      "unit": "seconds",
+      "description": "95th percentile latency of the low-days endpoint across all pricing pods. 0 when there is no traffic.",
+      "query": "(histogram_quantile(0.95, sum by (le) (rate(pricing_request_duration_seconds_bucket[20s]))) >= 0) or vector(0)"
+    },
+    "errorRate": {
+      "unit": "fraction",
+      "description": "Share of requests answered with a 5xx status, from 0 to 1. Client errors (4xx) do not count. 0 when there is no traffic.",
+      "query": "((sum(rate(pricing_requests_total{status=~\"5..\"}[20s])) or vector(0)) / (sum(rate(pricing_requests_total[20s])) > 0)) or vector(0)"
+    },
+    "replicaCount": {
+      "unit": "pods",
+      "description": "Pricing pods that are ready to serve, from kube-state-metrics.",
+      "query": "sum(kube_deployment_status_replicas_ready{namespace=\"travel-demo\", deployment=\"pricing-api\"}) or vector(0)"
+    }
+  }
+}
