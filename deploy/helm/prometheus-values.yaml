@@ -1,0 +1,92 @@
+# Values for the prometheus-community/prometheus chart, installed by `make up`.
+# This file lives in deploy/helm/ so that `kubectl apply -f deploy/` skips it.
+#
+# Kept deliberately small: one Prometheus server and kube-state-metrics, two
+# scrape jobs, two hours of data in memory-backed storage that is lost on
+# restart. Prometheus shares what is left of the 8 cores with the ingress,
+# the ops service and the web app.
+
+alertmanager:
+  enabled: false
+prometheus-node-exporter:
+  enabled: false
+prometheus-pushgateway:
+  enabled: false
+
+server:
+  global:
+    # Short, so the ops page charts feel live. Queries use a 20 s rate window,
+    # which is four scrapes.
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    evaluation_interval: 1m
+  retention: 2h
+  persistentVolume:
+    enabled: false
+  terminationGracePeriodSeconds: 10
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# Only what the replica chart needs, and only for this namespace.
+kube-state-metrics:
+  namespaces: travel-demo
+  collectors:
+    - deployments
+    - horizontalpodautoscalers
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+# The chart's default jobs scrape the whole cluster (API server, nodes,
+# cAdvisor, every annotated pod and service). The demo needs two targets.
+scrapeConfigs:
+  prometheus:
+    enabled: false
+  kubernetes-api-servers:
+    enabled: false
+  kubernetes-nodes:
+    enabled: false
+  kubernetes-nodes-cadvisor:
+    enabled: false
+  kubernetes-service-endpoints:
+    enabled: false
+  kubernetes-service-endpoints-slow:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-services:
+    enabled: false
+  kubernetes-pods:
+    enabled: false
+  kubernetes-pods-slow:
+    enabled: false
+
+  # Every pricing pod, found through the Kubernetes API so that new replicas
+  # are scraped within seconds of starting.
+  pricing-api:
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [travel-demo]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: pricing-api
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_container_port_name]
+        regex: http
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
+  kube-state-metrics:
+    static_configs:
+      - targets: [prometheus-kube-state-metrics.travel-demo.svc:8080]

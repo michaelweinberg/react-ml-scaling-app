@@ -32,8 +32,9 @@ make down     # stop and delete the cluster
 
 `make up` starts the Docker daemon if needed, then starts a minikube cluster on
 the Docker driver with 8 cores and 8 GB, enables the ingress and metrics-server
-addons, creates the `travel-demo` namespace, builds the pricing image, loads it
-into the cluster and applies everything in `deploy/`. It is safe to rerun.
+addons, creates the `travel-demo` namespace, installs Prometheus from its helm
+chart, builds the pricing image, loads it into the cluster and applies
+everything in `deploy/`. It is safe to rerun.
 
 Everything is served at one URL, **http://localhost:8080**, which is the
 cluster's ingress published on the host. No `minikube tunnel` is needed.
@@ -92,6 +93,42 @@ from idle, the second pod was serving after about 40 s, and each further
 doubling took about 45 s. After the load stopped, replicas returned to 1 in
 about 90 s.
 
+## Metrics
+
+Prometheus is the only helm-managed component. `make up` installs the
+`prometheus-community/prometheus` chart (version pinned in the Makefile) with
+`deploy/helm/prometheus-values.yaml`: one Prometheus server and
+kube-state-metrics, nothing else. No Grafana, alertmanager or node exporter.
+
+- It scrapes every pricing pod and kube-state-metrics every 5 seconds.
+- It keeps 2 hours of data in the pod's own storage, which is lost when the
+  pod restarts.
+- Limits are 0.5 core and 512 MB. Under a light test it used about 3 millicores
+  and 54 MB.
+- Inside the cluster it is at `http://prometheus-server.travel-demo.svc`. It is
+  not exposed through the ingress.
+
+The four queries the ops page charts are saved in `ops-api/queries.json`, for
+the ops service to relay:
+
+| Name | Meaning |
+|---|---|
+| `requestsPerSecond` | Requests per second, summed over all pricing pods. |
+| `p95LatencySeconds` | 95th percentile latency across all pricing pods. |
+| `errorRate` | Share of requests answered with a 5xx status, 0 to 1. |
+| `replicaCount` | Pricing pods that are ready to serve. |
+
+Each query returns exactly one series and returns 0 when there is no traffic.
+All use a 20 second window, so a chart reacts to a change within about 20
+seconds.
+
+```
+make queries     # print the current value of each query
+```
+
+Latency and status are measured inside the pricing pods. A request that the
+ingress rejects or times out before a pod answers is not counted.
+
 ## Price model
 
 `model/price_model.onnx` is a small gradient-boosted regressor trained on
@@ -145,9 +182,9 @@ curl 'localhost:8000/prices/low-days?location=LIS&month=2027-03'
 ```
 web/           React app (search form and ops page)
 pricing-api/   FastAPI pricing service
-ops-api/       FastAPI ops service
+ops-api/       FastAPI ops service (so far: the Prometheus queries)
 model/         Training script and committed ONNX file
 load/          k6 scripts and profiles
-deploy/        Kubernetes manifests (plain YAML)
-Makefile       make up, make down, make deploy, make pin, make autoscale
+deploy/        Kubernetes manifests (plain YAML), and helm values for Prometheus
+Makefile       make up, make down, make deploy, make pin, make autoscale, make queries
 ```

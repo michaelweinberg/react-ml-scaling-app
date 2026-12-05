@@ -8,17 +8,22 @@ MEMORY_MB ?= 8192
 # The one URL for the browser and the API: http://localhost:$(HTTP_PORT).
 # It is fixed when the cluster is created; to change it, `make down` first.
 HTTP_PORT ?= 8080
+# Prometheus is the only helm-managed component. The chart version is pinned
+# so the demo does not change under us.
+PROMETHEUS_CHART_VERSION ?= 31.0.2
 
 MINIKUBE := minikube -p $(PROFILE)
 KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
-	pricing-test pricing-image pricing-run deploy pin autoscale
+	pricing-test pricing-image pricing-run deploy pin autoscale \
+	prometheus queries
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
 	@echo "make deploy  rebuild the images and re-apply the manifests on a running cluster"
+	@echo "make queries  print the current value of the four ops page queries"
 	@echo "make pin        before mode: autoscaler pinned to 1 replica"
 	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
 	@echo "make down    stop and delete the cluster"
@@ -81,7 +86,7 @@ up: docker-up
 		sleep 3; \
 	done
 	@$(KUBECTL) top nodes
-	@$(MAKE) --no-print-directory deploy
+	@$(MAKE) --no-print-directory prometheus deploy
 	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE). URL: http://localhost:$(HTTP_PORT)"
 
 down:
@@ -109,6 +114,20 @@ pricing-test:
 # model/price_model.onnx.
 pricing-image:
 	docker build -f pricing-api/Dockerfile -t pricing-api .
+
+# Prometheus server plus kube-state-metrics, scraping the pricing pods every
+# 5 s. See deploy/helm/prometheus-values.yaml.
+prometheus:
+	helm --kube-context $(PROFILE) upgrade --install prometheus prometheus \
+		--repo https://prometheus-community.github.io/helm-charts \
+		--version $(PROMETHEUS_CHART_VERSION) \
+		--namespace $(NAMESPACE) \
+		--values deploy/helm/prometheus-values.yaml \
+		--wait --timeout 300s
+
+# Run the queries in ops-api/queries.json against the cluster's Prometheus.
+queries:
+	@python3 ops-api/check_queries.py --context $(PROFILE) --namespace $(NAMESPACE)
 
 # Build on the host, copy the image into the cluster, apply, and restart the
 # pods so they pick up the new image (the tag does not change).
