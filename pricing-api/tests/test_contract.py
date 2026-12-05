@@ -72,6 +72,17 @@ def test_missing_parameter_is_rejected(params):
     assert client.get("/prices/low-days", params=params).status_code == 422
 
 
+def test_overloaded_service_sheds_load_with_503(monkeypatch):
+    monkeypatch.setattr(main, "_in_flight", main.MAX_IN_FLIGHT)
+    assert get().status_code == 503
+    # Bad input is still reported as bad input, and health still answers.
+    assert get(location="XXX").status_code == 404
+    assert client.get("/healthz").status_code == 200
+    monkeypatch.setattr(main, "_in_flight", 0)
+    assert get().status_code == 200
+    assert main._in_flight == 0
+
+
 def test_health():
     assert client.get("/healthz").status_code == 200
 

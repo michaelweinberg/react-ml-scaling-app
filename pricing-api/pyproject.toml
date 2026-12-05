@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "FastAPI service that marks the low-price days of a month using the ONNX price model"
 requires-python = ">=3.13"
 dependencies = [
+    "anyio",
     "fastapi",
     "numpy",
     "onnxruntime",
