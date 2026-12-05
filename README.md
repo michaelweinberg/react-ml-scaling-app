@@ -32,8 +32,18 @@ make down     # stop and delete the cluster
 
 `make up` starts the Docker daemon if needed, then starts a minikube cluster on
 the Docker driver with 8 cores and 8 GB, enables the ingress and metrics-server
-addons, and creates the `travel-demo` namespace. It finishes once the ingress
-controller is ready and `kubectl top nodes` returns data. It is safe to rerun.
+addons, creates the `travel-demo` namespace, builds the pricing image, loads it
+into the cluster and applies everything in `deploy/`. It is safe to rerun.
+
+Everything is served at one URL, **http://localhost:8080**, which is the
+cluster's ingress published on the host. No `minikube tunnel` is needed.
+
+```
+curl 'localhost:8080/prices/low-days?location=LIS&month=2027-03'
+```
+
+The port is fixed when the cluster is created. To use another one, run
+`make down` and then `make up HTTP_PORT=9090`.
 
 The cluster uses its own minikube profile and kubectl context, both named
 `travel-demo`, so it does not touch any other minikube cluster on the machine:
@@ -41,6 +51,46 @@ The cluster uses its own minikube profile and kubectl context, both named
 ```
 kubectl --context travel-demo -n travel-demo get pods
 ```
+
+## Deployment and autoscaling
+
+`deploy/pricing-api.yaml` holds the pricing Deployment, Service, Ingress and
+HorizontalPodAutoscaler.
+
+```
+make deploy      # rebuild the image and roll it out to a running cluster
+make pin         # before mode: autoscaler pinned to 1 replica
+make autoscale   # after mode: autoscaler free to use 1 to 8 replicas
+kubectl --context travel-demo -n travel-demo get hpa pricing-api --watch
+```
+
+The two modes are the same autoscaler with a different `maxReplicas`. These are
+the exact commands behind `make pin` and `make autoscale`, and the ops service
+will make the same patches:
+
+```
+kubectl --context travel-demo -n travel-demo patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":1}}'
+kubectl --context travel-demo -n travel-demo patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":8}}'
+```
+
+`make up` and `make deploy` re-apply the manifest, which puts the autoscaler
+back in 1 to 8 mode.
+
+- Each pod has a CPU request and limit of 250m, so the autoscaler's percentage
+  is a share of what a pod can really use. The target is 50%.
+- Because a pod cannot exceed 100% of its limit, a 50% target can at most
+  double the replica count per step: 1, 2, 4, 8.
+- `make up` lowers the metrics-server sampling interval from the addon's 60 s
+  to 15 s. Without this, scale-up waits up to a minute for the first reading.
+- Scale-down waits 60 s instead of the default 5 minutes.
+- Only `/prices` is routed through the ingress. `/metrics` and `/healthz` are
+  reachable inside the cluster only.
+- `SCORE_REPEATS` is set to 200 in the manifest as a starting value for tuning.
+
+Measured on the demo laptop with 16 concurrent clients from the host: starting
+from idle, the second pod was serving after about 40 s, and each further
+doubling took about 45 s. After the load stopped, replicas returned to 1 in
+about 90 s.
 
 ## Price model
 
@@ -99,5 +149,5 @@ ops-api/       FastAPI ops service
 model/         Training script and committed ONNX file
 load/          k6 scripts and profiles
 deploy/        Kubernetes manifests (plain YAML)
-Makefile       make up, make down
+Makefile       make up, make down, make deploy, make pin, make autoscale
 ```

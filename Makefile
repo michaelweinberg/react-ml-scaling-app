@@ -5,16 +5,22 @@ PROFILE   ?= travel-demo
 NAMESPACE ?= travel-demo
 CPUS      ?= 8
 MEMORY_MB ?= 8192
+# The one URL for the browser and the API: http://localhost:$(HTTP_PORT).
+# It is fixed when the cluster is created; to change it, `make down` first.
+HTTP_PORT ?= 8080
 
 MINIKUBE := minikube -p $(PROFILE)
 KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
-	pricing-test pricing-image pricing-run
+	pricing-test pricing-image pricing-run deploy pin autoscale
 
 help:
-	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB), addons and the $(NAMESPACE) namespace"
+	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
+	@echo "make deploy  rebuild the images and re-apply the manifests on a running cluster"
+	@echo "make pin        before mode: autoscaler pinned to 1 replica"
+	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
 	@echo "make down    stop and delete the cluster"
 	@echo "make status  show cluster, addon and node state"
 	@echo "make model   retrain the price model and rewrite model/price_model.onnx"
@@ -55,9 +61,17 @@ docker-up: check-tools
 
 up: docker-up
 	$(MINIKUBE) start --driver=docker --cpus=$(CPUS) --memory=$(MEMORY_MB) \
+		--ports=127.0.0.1:$(HTTP_PORT):80 \
 		--addons=ingress,metrics-server
 	$(KUBECTL) apply -f deploy/namespace.yaml
 	$(KUBECTL) -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=300s
+	@# The addon samples CPU every 60 s, which alone would delay scale-up by
+	@# up to a minute. 15 s matches the autoscaler's own sync period.
+	@args=$$($(KUBECTL) -n kube-system get deployment metrics-server \
+		-o jsonpath='{.spec.template.spec.containers[0].args}' \
+		| sed 's/--metric-resolution=[0-9]*s/--metric-resolution=15s/'); \
+	$(KUBECTL) -n kube-system patch deployment metrics-server --type json \
+		-p "[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":$$args}]"
 	$(KUBECTL) -n kube-system rollout status deployment/metrics-server --timeout=300s
 	@echo "Waiting for node metrics..."
 	@tries=0; \
@@ -67,7 +81,8 @@ up: docker-up
 		sleep 3; \
 	done
 	@$(KUBECTL) top nodes
-	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE)."
+	@$(MAKE) --no-print-directory deploy
+	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE). URL: http://localhost:$(HTTP_PORT)"
 
 down:
 	$(MINIKUBE) delete
@@ -94,6 +109,21 @@ pricing-test:
 # model/price_model.onnx.
 pricing-image:
 	docker build -f pricing-api/Dockerfile -t pricing-api .
+
+# Build on the host, copy the image into the cluster, apply, and restart the
+# pods so they pick up the new image (the tag does not change).
+deploy: pricing-image
+	$(MINIKUBE) image load pricing-api:latest
+	$(KUBECTL) apply -f deploy/
+	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/pricing-api --timeout=180s
+
+# The two demo modes. The ops service will make the same two patches.
+pin:
+	$(KUBECTL) -n $(NAMESPACE) patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":1}}'
+
+autoscale:
+	$(KUBECTL) -n $(NAMESPACE) patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":8}}'
 
 pricing-run: pricing-image
 	docker run --rm -p 8000:8000 -e SCORE_REPEATS=$(SCORE_REPEATS) pricing-api
