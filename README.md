@@ -42,6 +42,26 @@ The cluster uses its own minikube profile and kubectl context, both named
 kubectl --context travel-demo -n travel-demo get pods
 ```
 
+## Price model
+
+`model/price_model.onnx` is a small gradient-boosted regressor trained on
+synthetic prices. It is committed, so nothing needs training at startup.
+
+```
+make model        # retrain; reproduces the committed file byte for byte
+make model-test   # load it in ONNX Runtime, score every city and month, check it reproduces
+```
+
+- Input `features`: float32 `[N, 4]` of destination index, day of week
+  (0 = Monday), day of year (1 to 366), days until departure.
+- Output `price`: float32 `[N, 1]`.
+- `model/destinations.json` is the single list of the 50 cities. The
+  destination index is a city's position in that list, and the codes are also
+  stored in the ONNX metadata under `destinations`. The front end reads the
+  same file.
+- Days can have exactly equal prices, so pick the cheapest 25% of a month by
+  rank (sort and take the first quarter), not by a price threshold.
+
 ## Layout
 
 ```
