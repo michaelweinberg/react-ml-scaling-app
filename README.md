@@ -129,6 +129,38 @@ make queries     # print the current value of each query
 Latency and status are measured inside the pricing pods. A request that the
 ingress rejects or times out before a pod answers is not counted.
 
+## Load runs
+
+Load comes from k6, running as a Kubernetes Job inside the cluster and calling
+the same ingress the browser uses. Every run lasts 3 minutes.
+
+```
+make load-start profile=ramp rps=60   # profile: steady, ramp or spike; rps: peak requests per second
+make load-logs                        # follow k6's output; the summary prints at the end
+make load-stop                        # stop early
+make queries                          # what Prometheus sees right now
+```
+
+| Profile | Shape |
+|---|---|
+| `steady` | Peak rate for the whole 3 minutes. |
+| `ramp` | Climbs from 10% to peak over 1 minute, then holds peak for 2 minutes. |
+| `spike` | 20% of peak, with a sudden 1 minute burst at peak starting at 0:45. |
+
+- `load/low-days.js` is the script and `load/job.yaml` is the Job template.
+  `make load-start` fills in the profile and peak rate and creates the Job, so
+  changing either needs no image build. Script edits also take effect on the
+  next `make load-start`.
+- There is only ever one run. Starting a new one replaces the current one.
+- Requests step through all 600 combinations of 50 cities and the next 12
+  months in a fixed order, so every combination is hit once per 600 requests.
+- k6 sends at a fixed arrival rate. When the service slows down, k6 keeps
+  sending at the same rate, as real users would.
+- A request fails if it takes longer than 2 seconds, which is when the
+  calendar gives up.
+- The k6 pod is capped at 2 cores. If `kubectl top pod` shows it at the cap,
+  it cannot hold its rate and the charts are not trustworthy.
+
 ## Price model
 
 `model/price_model.onnx` is a small gradient-boosted regressor trained on
@@ -184,7 +216,8 @@ web/           React app (search form and ops page)
 pricing-api/   FastAPI pricing service
 ops-api/       FastAPI ops service (so far: the Prometheus queries)
 model/         Training script and committed ONNX file
-load/          k6 scripts and profiles
+load/          k6 script (three profiles) and its Job template
 deploy/        Kubernetes manifests (plain YAML), and helm values for Prometheus
-Makefile       make up, make down, make deploy, make pin, make autoscale, make queries
+Makefile       make up, make down, make deploy, make pin, make autoscale, make queries,
+               make load-start, make load-stop
 ```

@@ -1,0 +1,52 @@
+# Template for one k6 load run. Not applied by `make up`.
+#
+# `make load-start profile=ramp rps=60` fills in ${PROFILE} and ${PEAK_RPS}
+# and creates the Job. The ops service will create the same Job with the same
+# two parameters. The script and city list come from the `k6-load` ConfigMap,
+# so changing them needs no image build.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-load
+  namespace: travel-demo
+  labels:
+    app: k6-load
+spec:
+  backoffLimit: 0                # a failed run is not retried
+  activeDeadlineSeconds: 240     # safety net; a run takes just over 3 minutes
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: k6-load
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args: ["run", "--no-usage-report", "/load/low-days.js"]
+          env:
+            - name: PROFILE
+              value: "${PROFILE}"
+            - name: PEAK_RPS
+              value: "${PEAK_RPS}"
+            # The same ingress the browser uses, addressed from inside the cluster.
+            - name: TARGET_URL
+              value: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
+          resources:
+            # Capped at 2 cores (PLAN.md). If k6 hits this cap it cannot keep
+            # up its request rate and the charts lie; check `kubectl top pod`.
+            requests:
+              cpu: "1"
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: load
+              mountPath: /load
+      volumes:
+        - name: load
+          configMap:
+            name: k6-load

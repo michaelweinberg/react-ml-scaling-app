@@ -18,11 +18,14 @@ KUBECTL  := kubectl --context $(PROFILE)
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
 	pricing-test pricing-image pricing-run deploy pin autoscale \
-	prometheus queries
+	prometheus queries load-config load-start load-stop load-logs
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
 	@echo "make deploy  rebuild the images and re-apply the manifests on a running cluster"
+	@echo "make load-start profile=ramp rps=60  start a 3 minute k6 run (profile: steady, ramp or spike)"
+	@echo "make load-stop   stop the current run early"
+	@echo "make load-logs   follow the current run's k6 output"
 	@echo "make queries  print the current value of the four ops page queries"
 	@echo "make pin        before mode: autoscaler pinned to 1 replica"
 	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
@@ -134,8 +137,33 @@ queries:
 deploy: pricing-image
 	$(MINIKUBE) image load pricing-api:latest
 	$(KUBECTL) apply -f deploy/
+	@$(MAKE) --no-print-directory load-config
 	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/pricing-api --timeout=180s
+
+# Load runs: a k6 Job inside the cluster, aimed at the ingress.
+profile ?= ramp
+rps     ?= 60
+
+# The k6 script and the city list, as a ConfigMap the Job mounts.
+load-config:
+	@$(KUBECTL) -n $(NAMESPACE) create configmap k6-load \
+		--from-file=load/low-days.js --from-file=model/destinations.json \
+		--dry-run=client -o yaml | $(KUBECTL) apply -f -
+
+# Replaces any run in progress: there is only ever one k6 Job.
+load-start: load-config load-stop
+	@case "$(profile)" in steady|ramp|spike) ;; *) echo "profile must be steady, ramp or spike"; exit 1;; esac
+	@case "$(rps)" in ''|*[!0-9]*) echo "rps must be a whole number"; exit 1;; esac
+	@sed -e 's/$${PROFILE}/$(profile)/' -e 's/$${PEAK_RPS}/$(rps)/' load/job.yaml | $(KUBECTL) apply -f -
+	@echo "Started: profile=$(profile), peak $(rps) requests/s, 3 minutes. Follow with: make load-logs"
+
+load-stop:
+	@$(KUBECTL) -n $(NAMESPACE) delete job k6-load --ignore-not-found --wait=true
+
+load-logs:
+	@$(KUBECTL) -n $(NAMESPACE) wait --for=condition=Ready pod -l app=k6-load --timeout=120s >/dev/null
+	@$(KUBECTL) -n $(NAMESPACE) logs -f job/k6-load
 
 # The two demo modes. The ops service will make the same two patches.
 pin:
