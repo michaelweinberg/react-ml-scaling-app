@@ -10,12 +10,14 @@ MINIKUBE := minikube -p $(PROFILE)
 KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down status check-tools docker-up
+.PHONY: help up down status check-tools docker-up model model-test
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB), addons and the $(NAMESPACE) namespace"
 	@echo "make down    stop and delete the cluster"
 	@echo "make status  show cluster, addon and node state"
+	@echo "make model   retrain the price model and rewrite model/price_model.onnx"
+	@echo "make model-test  check the committed model loads, scores and reproduces"
 
 check-tools:
 	@missing=""; \
@@ -70,3 +72,11 @@ status:
 	-@$(MINIKUBE) status
 	-@$(KUBECTL) get nodes,ns
 	-@$(KUBECTL) top nodes
+
+# The trained file is committed; retraining is only needed after changing
+# model/train.py or model/destinations.json.
+model:
+	cd model && uv run --frozen train.py
+
+model-test:
+	cd model && uv run --frozen pytest -q

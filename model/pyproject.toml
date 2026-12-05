@@ -1,0 +1,21 @@
+[project]
+name = "price-model"
+version = "0.1.0"
+description = "Trains the synthetic travel price model and exports it to ONNX"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy",
+    "onnx",
+    "scikit-learn",
+    "skl2onnx",
+]
+
+[dependency-groups]
+dev = [
+    "onnxruntime",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
