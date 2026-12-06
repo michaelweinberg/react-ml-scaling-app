@@ -17,7 +17,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
-	pricing-test pricing-image pricing-run ops-test ops-image deploy pin autoscale \
+	pricing-test pricing-image pricing-run ops-test ops-image web-image web-dev web-check deploy pin autoscale \
 	prometheus queries load-config load-start load-stop load-logs measure
 
 help:
@@ -38,6 +38,9 @@ help:
 	@echo "make pricing-image  build the pricing-api container image"
 	@echo "make ops-test       run the ops-api tests"
 	@echo "make ops-image      build the ops-api container image"
+	@echo "make web-dev        run the web app on localhost:5173 with live reload, using the cluster's APIs"
+	@echo "make web-check      type-check and build the web app on the host"
+	@echo "make web-image      build the web container image"
 	@echo "make pricing-run    run the image on localhost:8000 (SCORE_REPEATS=N to raise CPU per request)"
 
 check-tools:
@@ -93,7 +96,8 @@ up: docker-up
 	done
 	@$(KUBECTL) top nodes
 	@$(MAKE) --no-print-directory prometheus deploy
-	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE). URL: http://localhost:$(HTTP_PORT)"
+	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE)."
+	@echo "Search form: http://localhost:$(HTTP_PORT)/   Ops page: http://localhost:$(HTTP_PORT)/ops"
 
 down:
 	$(MINIKUBE) delete
@@ -128,6 +132,22 @@ ops-test:
 ops-image:
 	docker build -f ops-api/Dockerfile -t ops-api .
 
+# The image build needs only Docker. The two host targets need Node.
+web-image:
+	docker build -f web/Dockerfile -t web .
+
+web/node_modules: web/package-lock.json
+	cd web && npm ci
+	@touch $@
+
+# API calls are proxied to the cluster (CLUSTER_URL, default localhost:8080),
+# so the cluster must be up.
+web-dev: web/node_modules
+	cd web && CLUSTER_URL=http://localhost:$(HTTP_PORT) npm run dev
+
+web-check: web/node_modules
+	cd web && npm run build
+
 # Prometheus server plus kube-state-metrics, scraping the pricing pods every
 # 5 s. See deploy/helm/prometheus-values.yaml.
 prometheus:
@@ -144,14 +164,16 @@ queries:
 
 # Build on the host, copy the images into the cluster, apply, and restart the
 # pods so they pick up the new images (the tags do not change).
-deploy: pricing-image ops-image
+deploy: pricing-image ops-image web-image
 	$(MINIKUBE) image load pricing-api:latest
 	$(MINIKUBE) image load ops-api:latest
+	$(MINIKUBE) image load web:latest
 	$(KUBECTL) apply -f deploy/
 	@$(MAKE) --no-print-directory load-config
-	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api deployment/ops-api
+	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api deployment/ops-api deployment/web
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/pricing-api --timeout=180s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/ops-api --timeout=180s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/web --timeout=180s
 
 # Load runs: a k6 Job inside the cluster, aimed at the ingress.
 profile ?= ramp

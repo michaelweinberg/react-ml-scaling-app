@@ -78,11 +78,11 @@ def client(kube):
 
 
 def test_idle_when_there_is_no_job(client):
-    assert client.get("/ops/load").json() == {"running": False, "state": "idle"}
+    assert client.get("/api/ops/load").json() == {"running": False, "state": "idle"}
 
 
 def test_start_reports_the_run_and_creates_the_same_job_as_make(client, kube):
-    response = client.post("/ops/load", json={"profile": "spike", "rps": 40})
+    response = client.post("/api/ops/load", json={"profile": "spike", "rps": 40})
     assert response.status_code == 201
     assert response.json() == {
         "running": True,
@@ -92,7 +92,7 @@ def test_start_reports_the_run_and_creates_the_same_job_as_make(client, kube):
         "startedAt": "2026-12-06T10:00:00Z",
         "durationSeconds": 180,
     }
-    assert client.get("/ops/load").json() == response.json()
+    assert client.get("/api/ops/load").json() == response.json()
     container = kube.job["spec"]["template"]["spec"]["containers"][0]
     env = {e["name"]: e["value"] for e in container["env"]}
     assert (env["PROFILE"], env["PEAK_RPS"]) == ("spike", "40")
@@ -101,13 +101,13 @@ def test_start_reports_the_run_and_creates_the_same_job_as_make(client, kube):
 
 
 def test_start_defaults_to_the_tuned_ramp(client):
-    body = client.post("/ops/load").json()
+    body = client.post("/api/ops/load").json()
     assert (body["profile"], body["peakRps"]) == ("ramp", 60)
 
 
 def test_start_while_running_is_refused_and_leaves_the_run_alone(client, kube):
-    client.post("/ops/load", json={"profile": "ramp", "rps": 60})
-    response = client.post("/ops/load", json={"profile": "steady", "rps": 10})
+    client.post("/api/ops/load", json={"profile": "ramp", "rps": 60})
+    response = client.post("/api/ops/load", json={"profile": "steady", "rps": 10})
     assert response.status_code == 409
     detail = response.json()["detail"]
     assert "already in progress" in detail["message"]
@@ -129,50 +129,50 @@ def test_start_that_loses_a_race_is_refused(client, kube):
         httpx2.AsyncClient(transport=httpx2.MockTransport(fake_prometheus), base_url="http://prom"),
         NS,
     )
-    response = TestClient(app).post("/ops/load", json={"profile": "steady"})
+    response = TestClient(app).post("/api/ops/load", json={"profile": "steady"})
     assert response.status_code == 409
     assert response.json()["detail"]["run"]["profile"] == "ramp"
 
 
 @pytest.mark.parametrize("condition, state", [("Complete", "finished"), ("Failed", "failed")])
 def test_a_finished_run_is_reported_and_replaced_by_the_next_start(client, kube, condition, state):
-    client.post("/ops/load", json={"profile": "ramp"})
+    client.post("/api/ops/load", json={"profile": "ramp"})
     kube.finish(condition)
-    status = client.get("/ops/load").json()
+    status = client.get("/api/ops/load").json()
     assert (status["running"], status["state"]) == (False, state)
-    response = client.post("/ops/load", json={"profile": "steady"})
+    response = client.post("/api/ops/load", json={"profile": "steady"})
     assert response.status_code == 201
     assert response.json()["profile"] == "steady"
 
 
 def test_stop_removes_the_run_and_is_safe_to_repeat(client, kube):
-    client.post("/ops/load")
-    assert client.delete("/ops/load").json() == {"running": False, "state": "idle"}
+    client.post("/api/ops/load")
+    assert client.delete("/api/ops/load").json() == {"running": False, "state": "idle"}
     assert kube.job is None
-    assert client.delete("/ops/load").status_code == 200
+    assert client.delete("/api/ops/load").status_code == 200
 
 
 @pytest.mark.parametrize("body", [{"profile": "flood"}, {"rps": 0}, {"rps": 501}, {"rps": "fast"}])
 def test_bad_start_requests_are_rejected(client, kube, body):
-    assert client.post("/ops/load", json=body).status_code == 422
+    assert client.post("/api/ops/load", json=body).status_code == 422
     assert kube.job is None
 
 
 def test_autoscaler_toggle(client, kube):
-    assert client.get("/ops/autoscaler").json() == {
+    assert client.get("/api/ops/autoscaler").json() == {
         "mode": "autoscale", "minReplicas": 1, "maxReplicas": 8,
         "currentReplicas": 1, "desiredReplicas": 1,
     }
-    pinned = client.put("/ops/autoscaler", json={"mode": "pinned"}).json()
+    pinned = client.put("/api/ops/autoscaler", json={"mode": "pinned"}).json()
     assert (pinned["mode"], pinned["maxReplicas"]) == ("pinned", 1)
-    assert client.get("/ops/autoscaler").json()["mode"] == "pinned"
-    free = client.put("/ops/autoscaler", json={"mode": "autoscale"}).json()
+    assert client.get("/api/ops/autoscaler").json()["mode"] == "pinned"
+    free = client.put("/api/ops/autoscaler", json={"mode": "autoscale"}).json()
     assert (free["mode"], free["maxReplicas"]) == ("autoscale", 8)
-    assert client.put("/ops/autoscaler", json={"mode": "off"}).status_code == 422
+    assert client.put("/api/ops/autoscaler", json={"mode": "off"}).status_code == 422
 
 
 def test_metrics_returns_all_four_series(client):
-    response = client.get("/ops/metrics", params={"minutes": 1, "step": 5})
+    response = client.get("/api/ops/metrics", params={"minutes": 1, "step": 5})
     assert response.status_code == 200
     body = response.json()
     assert body["step"] == 5 and body["end"] - body["start"] == 60 and body["end"] % 5 == 0
@@ -185,7 +185,7 @@ def test_metrics_returns_all_four_series(client):
 
 @pytest.mark.parametrize("params", [{"minutes": 0}, {"minutes": 31}, {"step": 0}, {"step": 61}])
 def test_metrics_rejects_out_of_range_windows(client, params):
-    assert client.get("/ops/metrics", params=params).status_code == 422
+    assert client.get("/api/ops/metrics", params=params).status_code == 422
 
 
 def test_upstream_failure_is_a_502_that_says_what_failed(kube):
@@ -198,11 +198,11 @@ def test_upstream_failure_is_a_502_that_says_what_failed(kube):
         NS,
     )
     client = TestClient(app)
-    response = client.get("/ops/metrics")
+    response = client.get("/api/ops/metrics")
     assert response.status_code == 502
     assert "prom" in response.json()["detail"]
     # The controls do not depend on Prometheus.
-    assert client.get("/ops/load").status_code == 200
+    assert client.get("/api/ops/load").status_code == 200
 
 
 def test_kubernetes_refusal_is_a_502():
@@ -214,10 +214,10 @@ def test_kubernetes_refusal_is_a_502():
         httpx2.AsyncClient(transport=httpx2.MockTransport(fake_prometheus), base_url="http://prom"),
         NS,
     )
-    response = TestClient(app).get("/ops/autoscaler")
+    response = TestClient(app).get("/api/ops/autoscaler")
     assert response.status_code == 502
     assert "403" in response.json()["detail"]
 
 
 def test_health(client):
-    assert client.get("/ops/healthz").json() == {"status": "ok"}
+    assert client.get("/api/ops/healthz").json() == {"status": "ok"}
