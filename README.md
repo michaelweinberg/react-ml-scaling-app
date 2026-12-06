@@ -86,12 +86,56 @@ back in 1 to 8 mode.
 - Scale-down waits 60 s instead of the default 5 minutes.
 - Only `/prices` is routed through the ingress. `/metrics` and `/healthz` are
   reachable inside the cluster only.
-- `SCORE_REPEATS` is set to 200 in the manifest as a starting value for tuning.
+- `SCORE_REPEATS` is set to 200 in the manifest. See [Scaling gate](#scaling-gate) for why.
 
 Measured on the demo laptop with 16 concurrent clients from the host: starting
 from idle, the second pod was serving after about 40 s, and each further
 doubling took about 45 s. After the load stopped, replicas returned to 1 in
 about 90 s.
+
+## Scaling gate
+
+The before and after contrast in PLAN.md is met with these defaults, measured
+on the demo laptop on 2026-12-05 (ticket #8).
+
+| Setting | Value | Where |
+|---|---|---|
+| Profile and peak rate | ramp, 60 requests/s | `make load-start` defaults |
+| CPU per request | `SCORE_REPEATS=200`, about 12 ms | `deploy/pricing-api.yaml` |
+| Overload limits | 2 scoring at once, 12 in flight, then 503 | `deploy/pricing-api.yaml` |
+| Pod size | 250m CPU | `deploy/pricing-api.yaml` |
+| Autoscaler | 50% CPU target, 1 to 8 replicas, scale-down window 60 s | `deploy/pricing-api.yaml` |
+
+One pod serves about 9 requests/s, so the peak is roughly 6 times what one pod
+can take. Three consecutive runs of each mode, all numbers from Prometheus:
+
+| Run | Target | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Pinned, p95 over the peak | above 1 s | 1366 ms | 1544 ms | 1420 ms |
+| Pinned, errors over the peak | above 5% | 84.3% | 86.5% | 84.8% |
+| Autoscaled, p95 from 90 s into the peak | under 200 ms | 24 ms | 25 ms | 25 ms |
+| Autoscaled, errors from 90 s into the peak | under 1% | 0.0% | 0.0% | 0.0% |
+| Autoscaled, live readings on target after | 90 s of peak | 20 s | 20 s | 30 s |
+
+- **Scale-up:** the second pod was serving 30 to 40 s into the run, then 4
+  pods, then 6. It never needed more than 6 of the 8.
+- **Scale-down:** back to 1 replica 88 to 93 s after the load stopped. That is
+  the 60 s window plus the autoscaler's metric delay.
+- **k6 was not starved:** it peaked at 40m of its 2000m CPU cap, sent every
+  request it planned to, and 59.8 to 60.1 requests/s reached the pods.
+- An earlier autoscaled run also passed but showed one 10 s reading of 704 ms
+  p95 at 80 s into the peak. It did not recur in the three runs above.
+
+To repeat a run (about 5 minutes each):
+
+```
+make measure mode=pinned      # exits 0 on pass, 1 on miss, 2 if the load was not delivered
+make measure mode=autoscale
+```
+
+Keep the laptop awake and plugged in for the demo. If it sleeps mid-run the
+cluster freezes and the charts stop; `make measure` prevents sleep on macOS,
+but `make load-start` and the ops page do not.
 
 ## Metrics
 
@@ -195,11 +239,15 @@ curl 'localhost:8000/prices/low-days?location=LIS&month=2027-03'
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /prices/low-days?location=LIS&month=2027-03` | Low-price days. 404 for an unknown location, 422 for a malformed month. |
+| `GET /prices/low-days?location=LIS&month=2027-03` | Low-price days. 404 for an unknown location, 422 for a malformed month, 503 when the pod is overloaded. |
 | `GET /healthz` | Readiness and liveness probes. |
 | `GET /metrics` | Prometheus: `pricing_requests_total{status}` and the `pricing_request_duration_seconds` histogram. Both cover the low-days endpoint only. |
 
 - There is no cache. Every request runs the model.
+- An overloaded pod sheds load instead of falling over. It scores 2 requests at
+  a time (`MAX_CONCURRENT_SCORES`), lets 12 be in flight (`MAX_IN_FLIGHT`), and
+  answers the rest at once with 503. Health checks and `/metrics` keep
+  answering throughout, which the autoscaler depends on.
 - Days until departure is counted from the current date, so the answer for a
   location and month is stable within a day but can change overnight.
 - `SCORE_REPEATS` (default 1) is the tuning knob: each request scores the month

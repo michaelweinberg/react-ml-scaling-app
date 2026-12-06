@@ -29,10 +29,16 @@ spec:
             - name: http
               containerPort: 8000
           env:
-            # CPU cost per request (see README). Starting value; ticket #8
-            # tunes it against the acceptance targets.
+            # CPU cost per request (see README). 200 meets the acceptance
+            # targets at a 60 requests/s peak; see "Scaling gate" in README.
             - name: SCORE_REPEATS
               value: "200"
+            # Overload behaviour: score 2 requests at a time, let 12 be in
+            # flight (scoring or waiting), and answer the rest with 503.
+            - name: MAX_CONCURRENT_SCORES
+              value: "2"
+            - name: MAX_IN_FLIGHT
+              value: "12"
           resources:
             # Deliberately small (PLAN.md), so one pod saturates at modest
             # traffic. Request equals limit, so the autoscaler's CPU

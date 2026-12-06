@@ -18,7 +18,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
 	pricing-test pricing-image pricing-run deploy pin autoscale \
-	prometheus queries load-config load-start load-stop load-logs
+	prometheus queries load-config load-start load-stop load-logs measure
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
@@ -26,6 +26,7 @@ help:
 	@echo "make load-start profile=ramp rps=60  start a 3 minute k6 run (profile: steady, ramp or spike)"
 	@echo "make load-stop   stop the current run early"
 	@echo "make load-logs   follow the current run's k6 output"
+	@echo "make measure mode=pinned rps=60  run a full ramp in one mode (pinned or autoscale) and judge it against the targets"
 	@echo "make queries  print the current value of the four ops page queries"
 	@echo "make pin        before mode: autoscaler pinned to 1 replica"
 	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
@@ -164,6 +165,15 @@ load-stop:
 load-logs:
 	@$(KUBECTL) -n $(NAMESPACE) wait --for=condition=Ready pod -l app=k6-load --timeout=120s >/dev/null
 	@$(KUBECTL) -n $(NAMESPACE) logs -f job/k6-load
+
+# One complete ramp run in one mode, judged against the acceptance targets in
+# PLAN.md with numbers read from Prometheus. Takes about 4 to 5 minutes.
+# On macOS, caffeinate keeps the laptop awake: a sleep mid-run freezes the
+# cluster and ruins the measurement.
+mode ?= autoscale
+KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo "caffeinate -is")
+measure:
+	@$(KEEP_AWAKE) python3 load/measure_run.py --mode $(mode) --rps $(rps) --context $(PROFILE) --namespace $(NAMESPACE)
 
 # The two demo modes. The ops service will make the same two patches.
 pin:
