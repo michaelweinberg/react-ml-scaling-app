@@ -259,8 +259,8 @@ curl -X DELETE $B/load
 
 `web/` is a Vite, React and TypeScript app, built into an nginx image and
 served from the cluster behind the same ingress as the APIs. The ops page is
-built; the search form is still a placeholder that shows one live reading
-from the pricing API.
+built. The search form has its location and travelers fields and a submit
+summary; the dates field is an empty slot until the calendar is built.
 
 | URL | Page |
 |---|---|
@@ -271,6 +271,7 @@ from the pricing API.
 make deploy      # rebuild all three images and roll them out
 make web-dev     # live reload on http://localhost:5173, using the cluster's APIs
 make web-check   # type-check and build on the host
+make web-test    # component tests (Vitest, jsdom)
 ```
 
 One URL serves everything, so the browser never makes a cross-origin call
@@ -285,6 +286,12 @@ and there is no CORS setup:
 - **Theme:** `web/src/theme.ts` holds the brand name and every color. No
   other file names a color; CSS reads them as `var(--color-...)`. The brand
   name, Kestrel Travel, is a neutral placeholder.
+- **Search form:** `web/src/pages/SearchPage.tsx` and `web/src/search/`.
+  The city list is imported from `model/destinations.json`, the file the
+  model was trained on. Typing matches city, country or airport code and
+  ignores accents; arrow keys and enter pick, escape closes. Travelers are
+  1 to 9 people with at least one adult. Submit shows a summary and calls no
+  API.
 - **Refresh works on any route.** nginx serves the app for any path that is
   not a file, and the app's router shows the page.
 - **Development:** `make web-dev` proxies `/prices` and `/api` to the
