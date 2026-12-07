@@ -1,12 +1,12 @@
 """Ops API: the controls and charts behind the ops page.
 
-    GET    /ops/load         is a load run in progress?
-    POST   /ops/load         start a run: {"profile": "ramp", "rps": 60}
-    DELETE /ops/load         stop the run
-    GET    /ops/autoscaler   current mode: "pinned" (1 replica) or "autoscale" (1 to 8)
-    PUT    /ops/autoscaler   switch mode: {"mode": "pinned"}
-    GET    /ops/metrics      the four chart queries as time series
-    GET    /ops/healthz      readiness and liveness
+    GET    /api/ops/load         is a load run in progress?
+    POST   /api/ops/load         start a run: {"profile": "ramp", "rps": 60}
+    DELETE /api/ops/load         stop the run
+    GET    /api/ops/autoscaler   current mode: "pinned" (1 replica) or "autoscale" (1 to 8)
+    PUT    /api/ops/autoscaler   switch mode: {"mode": "pinned"}
+    GET    /api/ops/metrics      the four chart queries as time series
+    GET    /api/ops/healthz      readiness and liveness
 
 A separate service from the pricing API, so a saturated pricing service never
 slows the controls. It holds no state of its own: the k6 Job and the
@@ -30,6 +30,7 @@ import math
 import os
 import ssl
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -97,12 +98,22 @@ def describe_run(job: dict | None) -> dict:
         for e in job["spec"]["template"]["spec"]["containers"][0].get("env", [])
     }
     peak = env.get("PEAK_RPS")
+    started = job.get("status", {}).get("startTime") or job["metadata"].get("creationTimestamp")
+    # Worked out here, on the cluster's clock, so the progress bar does not
+    # depend on the browser's clock agreeing with the cluster's.
+    elapsed = None
+    if state == "finished":
+        elapsed = RUN_SECONDS
+    elif started:
+        since = time.time() - datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
+        elapsed = round(min(max(since, 0), RUN_SECONDS))
     return {
         "running": state == "running",
         "state": state,
         "profile": env.get("PROFILE"),
         "peakRps": int(peak) if peak and peak.isdigit() else None,
-        "startedAt": job.get("status", {}).get("startTime") or job["metadata"].get("creationTimestamp"),
+        "startedAt": started,
+        "elapsedSeconds": elapsed,
         "durationSeconds": RUN_SECONDS,
     }
 
@@ -161,11 +172,11 @@ def create_app(kube: httpx2.AsyncClient, prometheus: httpx2.AsyncClient, namespa
                 raise HTTPException(status_code=504, detail="The k6 Job was not deleted within 10 s")
             await asyncio.sleep(0.2)
 
-    @app.get("/ops/load")
+    @app.get("/api/ops/load")
     async def load_status() -> dict:
         return describe_run(await get_job())
 
-    @app.post("/ops/load", status_code=201)
+    @app.post("/api/ops/load", status_code=201)
     async def start_load(run: StartRun | None = None) -> dict:
         run = run or StartRun()
         current = describe_run(await get_job())
@@ -189,19 +200,19 @@ def create_app(kube: httpx2.AsyncClient, prometheus: httpx2.AsyncClient, namespa
         response.raise_for_status()
         return describe_run(response.json())
 
-    @app.delete("/ops/load")
+    @app.delete("/api/ops/load")
     async def stop_load() -> dict:
         """Stop the run. Safe to call when nothing is running."""
         await delete_job()
         return describe_run(None)
 
-    @app.get("/ops/autoscaler")
+    @app.get("/api/ops/autoscaler")
     async def autoscaler() -> dict:
         response = await kube.get(hpa_url)
         response.raise_for_status()
         return describe_autoscaler(response.json())
 
-    @app.put("/ops/autoscaler")
+    @app.put("/api/ops/autoscaler")
     async def set_autoscaler(body: SetMode) -> dict:
         """The same patch as `make pin` and `make autoscale`."""
         max_replicas = 1 if body.mode == "pinned" else AUTOSCALE_MAX_REPLICAS
@@ -213,7 +224,7 @@ def create_app(kube: httpx2.AsyncClient, prometheus: httpx2.AsyncClient, namespa
         response.raise_for_status()
         return describe_autoscaler(response.json())
 
-    @app.get("/ops/metrics")
+    @app.get("/api/ops/metrics")
     async def metrics(
         minutes: Annotated[float, Query(gt=0, le=30, description="How far back to go")] = 5,
         step: Annotated[int, Query(ge=1, le=60, description="Seconds between points")] = 5,
@@ -239,7 +250,7 @@ def create_app(kube: httpx2.AsyncClient, prometheus: httpx2.AsyncClient, namespa
         series = dict(await asyncio.gather(*(one(name) for name in QUERIES)))
         return {"start": start, "end": end, "step": step, "series": series}
 
-    @app.get("/ops/healthz")
+    @app.get("/api/ops/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
