@@ -1,14 +1,18 @@
 import { useRef, useState, type FormEvent } from 'react';
+import type { DateRange } from 'react-day-picker';
+import { DatesField } from '../search/DatesField';
 import { LocationField } from '../search/LocationField';
 import { TravelersField } from '../search/TravelersField';
+import { describeDates } from '../search/dates';
 import { destinationLabel, type Destination } from '../search/destinations';
 import { defaultTravelers, describeTravelers, type Travelers } from '../search/travelers';
 
-type Search = { destination: Destination; travelers: Travelers };
+type Search = { destination: Destination; dates: DateRange | undefined; travelers: Travelers };
 
 /** The search form. Submitting shows a summary; there is no results page. */
 export function SearchPage() {
   const [destination, setDestination] = useState<Destination | null>(null);
+  const [dates, setDates] = useState<DateRange>();
   const [travelers, setTravelers] = useState<Travelers>(defaultTravelers);
   const [error, setError] = useState<string>();
   const [submitted, setSubmitted] = useState<Search>();
@@ -22,13 +26,13 @@ export function SearchPage() {
       locationInput.current?.focus();
       return;
     }
-    setSubmitted({ destination, travelers });
+    setSubmitted({ destination, dates, travelers });
   }
 
   return (
     <>
       <h1>Where to next?</h1>
-      <p className="lede">Pick a city and who is travelling.</p>
+      <p className="lede">Pick a city, your dates and who is travelling.</p>
       <form className="card search-form" onSubmit={onSubmit} noValidate>
         <LocationField
           value={destination}
@@ -39,13 +43,7 @@ export function SearchPage() {
           error={error}
           inputRef={locationInput}
         />
-        {/* Slot for the date range calendar. */}
-        <div className="field dates">
-          <span className="field-label">Dates</span>
-          <div className="field-box" data-empty>
-            Depart – Return
-          </div>
-        </div>
+        <DatesField value={dates} onChange={setDates} location={destination?.code ?? null} />
         <TravelersField value={travelers} onChange={setTravelers} />
         <button type="submit" className="action search-submit">
           Search
@@ -60,6 +58,8 @@ export function SearchPage() {
               <dd>
                 {destinationLabel(submitted.destination)} ({submitted.destination.code})
               </dd>
+              <dt>Dates</dt>
+              <dd>{describeDates(submitted.dates, true) ?? 'Not chosen'}</dd>
               <dt>Travelers</dt>
               <dd>{describeTravelers(submitted.travelers)}</dd>
             </dl>

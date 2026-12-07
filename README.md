@@ -259,8 +259,8 @@ curl -X DELETE $B/load
 
 `web/` is a Vite, React and TypeScript app, built into an nginx image and
 served from the cluster behind the same ingress as the APIs. The ops page is
-built. The search form has its location and travelers fields and a submit
-summary; the dates field is an empty slot until the calendar is built.
+built, and so is the search form: location, dates, travelers and a submit
+summary.
 
 | URL | Page |
 |---|---|
@@ -292,6 +292,14 @@ and there is no CORS setup:
   ignores accents; arrow keys and enter pick, escape closes. Travelers are
   1 to 9 people with at least one adult. Submit shows a summary and calls no
   API.
+- **Calendar:** `web/src/search/DatesField.tsx`, built on react-day-picker.
+  One popover picks the depart and return range, one month at a time, from
+  today through this month and the 11 after it. While it is open and a city
+  is chosen it makes one `GET /prices/low-days` call per month shown, with
+  no caching, and marks the days returned. The call is a nicety
+  (`useLowPriceDays.ts`): if it fails, or has not answered after 2 seconds,
+  the month simply has no markers and no error is shown, and an answer for
+  one city and month is never drawn on another.
 - **Refresh works on any route.** nginx serves the app for any path that is
   not a file, and the app's router shows the page.
 - **Development:** `make web-dev` proxies `/prices` and `/api` to the

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId } from 'react';
+import { usePopover } from './usePopover';
 import {
   MAX_TRAVELERS,
   canChange,
@@ -22,36 +23,10 @@ export function TravelersField({
   onChange: (value: Travelers) => void;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-
-  // A click or tap anywhere else closes the popover.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  const { open, setOpen, dismiss, trigger, rootProps } = usePopover();
 
   return (
-    <div
-      className="field travelers"
-      ref={root}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && open) {
-          event.preventDefault();
-          setOpen(false);
-          trigger.current?.focus();
-        }
-      }}
-      onBlur={(event) => {
-        // Tabbing out closes it. A null target is a click, handled above.
-        if (event.relatedTarget && !root.current?.contains(event.relatedTarget)) setOpen(false);
-      }}
-    >
+    <div className="field travelers" {...rootProps}>
       <label htmlFor={`${id}-button`}>Travelers</label>
       <button
         id={`${id}-button`}
@@ -101,10 +76,7 @@ export function TravelersField({
             <button
               type="button"
               className="link-button"
-              onClick={() => {
-                setOpen(false);
-                trigger.current?.focus();
-              }}
+              onClick={dismiss}
             >
               Done
             </button>

@@ -112,8 +112,7 @@ h1 {
   gap: 0.3rem;
 }
 
-.field > label,
-.field-label {
+.field > label {
   color: var(--color-text-muted);
   font-size: 0.85rem;
   font-weight: 600;
@@ -138,21 +137,12 @@ button.field-box {
   cursor: pointer;
 }
 
-div.field-box {
-  display: flex;
-  align-items: center;
-}
-
 .field-box[data-empty],
 .field-box::placeholder {
   color: var(--color-text-muted);
 }
 
-.field-box[data-empty] {
-  border-style: dashed;
-}
-
-.field-box:hover:not([data-empty]) {
+.field-box:hover {
   border-color: var(--color-text-muted);
 }
 
@@ -310,6 +300,104 @@ div.field-box {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Calendar: react-day-picker's stylesheet, with its colors pointed at the theme. */
+
+.calendar {
+  padding: 0.75rem 0.9rem 0.6rem;
+}
+
+.calendar .rdp-root {
+  --rdp-accent-color: var(--color-accent);
+  --rdp-accent-background-color: var(--color-accent-soft);
+  --rdp-range_start-color: var(--color-text-on-accent);
+  --rdp-range_end-color: var(--color-text-on-accent);
+  --rdp-day-height: 2.6rem;
+  --rdp-day-width: 2.6rem;
+  --rdp-day_button-height: 2.5rem;
+  --rdp-day_button-width: 2.5rem;
+  --rdp-disabled-opacity: 0.35;
+}
+
+.calendar .rdp-day_button {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar .rdp-day_button:hover:not(:disabled) {
+  background: var(--color-accent-soft);
+}
+
+.calendar .rdp-range_start .rdp-day_button:hover,
+.calendar .rdp-range_end .rdp-day_button:hover {
+  background: var(--color-accent-strong);
+}
+
+/* A low-price day: a dot under the number. */
+.calendar .low-price .rdp-day_button::after,
+.low-price-dot {
+  content: '';
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--color-good);
+}
+
+.calendar .low-price .rdp-day_button::after {
+  position: absolute;
+  bottom: 0.2rem;
+  left: calc(50% - 0.2rem);
+}
+
+.calendar .low-price:not(.rdp-selected) .rdp-day_button {
+  color: var(--color-good);
+  font-weight: 700;
+}
+
+.calendar .low-price.rdp-range_start .rdp-day_button::after,
+.calendar .low-price.rdp-range_end .rdp-day_button::after {
+  background: var(--color-text-on-accent);
+}
+
+.low-price-dot {
+  display: inline-block;
+  margin-right: 0.35rem;
+}
+
+.calendar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.4rem;
+  margin-top: 0.4rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.calendar-foot .hint {
+  font-size: 0.85rem;
+}
+
+.calendar-checking {
+  animation: checking 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes checking {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calendar-checking {
+    animation: none;
+  }
 }
 
 .summary {

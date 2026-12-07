@@ -35,7 +35,8 @@ export type Autoscaler = {
 };
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal });
+  // Never from the browser's cache: every call must reach the service.
+  const response = await fetch(path, { signal, cache: 'no-store' });
   if (!response.ok) {
     throw new Error(`${path} answered ${response.status}`);
   }
