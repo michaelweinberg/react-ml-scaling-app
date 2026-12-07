@@ -25,8 +25,15 @@ export const theme = {
     accentSoft: '#dcefed',
     // Status, used by the ops page
     good: '#2e7d4f',
+    goodSoft: '#e0f0e6',
     warning: '#b7791f',
+    warningSoft: '#f7ecd7',
     bad: '#b83a3a',
+    badSoft: '#f6dfdf',
+    // Charts on the ops page
+    chartLine: '#1f6f6b',
+    chartGrid: '#e6e2d9',
+    chartRunBand: '#eef3f2',
   },
 } as const;
 

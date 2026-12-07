@@ -1,6 +1,8 @@
 """Tests for the ops API against a fake Kubernetes API and a fake Prometheus."""
 
 import json
+import time
+from datetime import UTC, datetime
 
 import httpx2
 import pytest
@@ -23,12 +25,13 @@ class FakeKube:
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append((request.method, request.url.path))
+        started = datetime.fromtimestamp(time.time() - 42, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         path = request.url.path
         if path == JOBS and request.method == "POST":
             if self.job is not None:
                 return httpx2.Response(409, json={"reason": "AlreadyExists"})
             self.job = json.loads(request.content)
-            self.job["status"] = {"startTime": "2026-12-06T10:00:00Z", "active": 1}
+            self.job["status"] = {"startTime": started, "active": 1}
             return httpx2.Response(201, json=self.job)
         if path == f"{JOBS}/k6-load":
             if self.job is None:
@@ -84,12 +87,14 @@ def test_idle_when_there_is_no_job(client):
 def test_start_reports_the_run_and_creates_the_same_job_as_make(client, kube):
     response = client.post("/api/ops/load", json={"profile": "spike", "rps": 40})
     assert response.status_code == 201
-    assert response.json() == {
+    body = response.json()
+    assert body.pop("startedAt").endswith("Z")
+    assert body.pop("elapsedSeconds") in (42, 43)
+    assert body == {
         "running": True,
         "state": "running",
         "profile": "spike",
         "peakRps": 40,
-        "startedAt": "2026-12-06T10:00:00Z",
         "durationSeconds": 180,
     }
     assert client.get("/api/ops/load").json() == response.json()
@@ -140,6 +145,7 @@ def test_a_finished_run_is_reported_and_replaced_by_the_next_start(client, kube,
     kube.finish(condition)
     status = client.get("/api/ops/load").json()
     assert (status["running"], status["state"]) == (False, state)
+    assert status["elapsedSeconds"] == (180 if state == "finished" else None)
     response = client.post("/api/ops/load", json={"profile": "steady"})
     assert response.status_code == 201
     assert response.json()["profile"] == "steady"

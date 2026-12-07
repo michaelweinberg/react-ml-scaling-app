@@ -30,6 +30,7 @@ import math
 import os
 import ssl
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -97,12 +98,22 @@ def describe_run(job: dict | None) -> dict:
         for e in job["spec"]["template"]["spec"]["containers"][0].get("env", [])
     }
     peak = env.get("PEAK_RPS")
+    started = job.get("status", {}).get("startTime") or job["metadata"].get("creationTimestamp")
+    # Worked out here, on the cluster's clock, so the progress bar does not
+    # depend on the browser's clock agreeing with the cluster's.
+    elapsed = None
+    if state == "finished":
+        elapsed = RUN_SECONDS
+    elif started:
+        since = time.time() - datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
+        elapsed = round(min(max(since, 0), RUN_SECONDS))
     return {
         "running": state == "running",
         "state": state,
         "profile": env.get("PROFILE"),
         "peakRps": int(peak) if peak and peak.isdigit() else None,
-        "startedAt": job.get("status", {}).get("startTime") or job["metadata"].get("creationTimestamp"),
+        "startedAt": started,
+        "elapsedSeconds": elapsed,
         "durationSeconds": RUN_SECONDS,
     }
 

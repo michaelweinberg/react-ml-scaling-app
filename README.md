@@ -218,7 +218,7 @@ make deploy       # rebuild both images and roll them out
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/ops/load` | Is a run in progress? `state` is `idle`, `running`, `finished` or `failed`. |
+| `GET /api/ops/load` | Is a run in progress? `state` is `idle`, `running`, `finished` or `failed`, with `elapsedSeconds` of the 180. |
 | `POST /api/ops/load` | Start a run. Body `{"profile": "ramp", "rps": 60}`; both optional, those are the defaults. 409 if a run is in progress. |
 | `DELETE /api/ops/load` | Stop the run. Safe to call when nothing is running. |
 | `GET /api/ops/autoscaler` | Current mode, `pinned` or `autoscale`, with current and desired replicas. |
@@ -258,9 +258,9 @@ curl -X DELETE $B/load
 ## Web app
 
 `web/` is a Vite, React and TypeScript app, built into an nginx image and
-served from the cluster behind the same ingress as the APIs. Both pages are
-placeholders for now; each shows one live reading from its API to prove the
-connection.
+served from the cluster behind the same ingress as the APIs. The ops page is
+built; the search form is still a placeholder that shows one live reading
+from the pricing API.
 
 | URL | Page |
 |---|---|
@@ -292,6 +292,40 @@ and there is no CORS setup:
   build does not.
 - The ops API lives under `/api/ops`, not `/ops`, so that `/ops` can be the
   page.
+
+## Ops page
+
+`http://localhost:8080/ops` drives demo steps 2 to 4 with no terminal.
+
+| Demo step | On the page |
+|---|---|
+| 2. Before | Choose **Pinned to 1**, then **Ramp** and **Start**. p95 latency crosses the red 1 s line and the error rate climbs past 80%. |
+| 3. After | Choose **1 to 8**, wait for the charts to settle, and **Start** again. Replicas step up, latency drops under the green 200 ms line, errors go to 0. |
+| 4. Stop | **Stop**, or let the 3 minutes run out. Replicas step back down to 1 after about a minute and a half. |
+
+- **Load run:** pick steady, ramp or spike, then Start. The bar shows how far
+  through its 3 minutes the run is. Runs use the tuned peak of 60 requests/s.
+- **Autoscaler:** the highlighted button is the current mode. It can be
+  switched during a run.
+- **Charts:** requests per second, p95 latency, error rate and replicas, over
+  the last 6 minutes on one shared time axis, refreshed every 2 seconds. The
+  large number is the latest reading. The shaded band is the current run.
+- **Latency levels:** the 200 ms target and 1 s are drawn as lines, and the
+  latency and error readings carry a labelled badge (for example "Over 1 s")
+  judged against the acceptance targets.
+- **Hover** over any chart to read all four at that moment.
+- Sized for a projector: at 1920x1080 everything fits without scrolling.
+- The page keeps no state. It shows what the cluster says, so a run started
+  with `make load-start` or a mode set with `make pin` appears here too.
+- If the ops service cannot be reached, a message says so and the last
+  readings stay on screen.
+- Switch to **1 to 8** straight after a pinned run and the autoscaler may add
+  a replica before the next run starts, because the pod is still busy. Wait
+  for requests per second to reach 0 for a cleaner "after" chart.
+
+The code is in `web/src/pages/OpsPage.tsx` and `web/src/ops/`. The charts are
+plain SVG drawn by the page, with no chart library. All colors come from
+`web/src/theme.ts`.
 
 ## Price model
 
