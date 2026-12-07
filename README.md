@@ -153,7 +153,7 @@ kube-state-metrics, nothing else. No Grafana, alertmanager or node exporter.
   not exposed through the ingress.
 
 The four queries the ops page charts are saved in `ops-api/queries.json`, and
-the ops service relays them (`GET /ops/metrics`):
+the ops service relays them (`GET /api/ops/metrics`):
 
 | Name | Meaning |
 |---|---|
@@ -207,7 +207,7 @@ make queries                          # what Prometheus sees right now
 
 ## Ops service
 
-`ops-api/` is a second FastAPI service, behind the same ingress at `/ops`. It
+`ops-api/` is a second FastAPI service, behind the same ingress at `/api/ops`. It
 is what the ops page will call. It runs in its own pod with its own CPU, so
 the controls keep answering while the pricing service is saturated.
 
@@ -218,18 +218,18 @@ make deploy       # rebuild both images and roll them out
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /ops/load` | Is a run in progress? `state` is `idle`, `running`, `finished` or `failed`. |
-| `POST /ops/load` | Start a run. Body `{"profile": "ramp", "rps": 60}`; both optional, those are the defaults. 409 if a run is in progress. |
-| `DELETE /ops/load` | Stop the run. Safe to call when nothing is running. |
-| `GET /ops/autoscaler` | Current mode, `pinned` or `autoscale`, with current and desired replicas. |
-| `PUT /ops/autoscaler` | Switch mode. Body `{"mode": "pinned"}` or `{"mode": "autoscale"}`. |
-| `GET /ops/metrics?minutes=5&step=5` | The four chart queries as time series: `series.<name>.points` is a list of `[unix seconds, value]`. |
-| `GET /ops/healthz` | Probes. |
+| `GET /api/ops/load` | Is a run in progress? `state` is `idle`, `running`, `finished` or `failed`. |
+| `POST /api/ops/load` | Start a run. Body `{"profile": "ramp", "rps": 60}`; both optional, those are the defaults. 409 if a run is in progress. |
+| `DELETE /api/ops/load` | Stop the run. Safe to call when nothing is running. |
+| `GET /api/ops/autoscaler` | Current mode, `pinned` or `autoscale`, with current and desired replicas. |
+| `PUT /api/ops/autoscaler` | Switch mode. Body `{"mode": "pinned"}` or `{"mode": "autoscale"}`. |
+| `GET /api/ops/metrics?minutes=5&step=5` | The four chart queries as time series: `series.<name>.points` is a list of `[unix seconds, value]`. |
+| `GET /api/ops/healthz` | Probes. |
 
 The whole demo with curl:
 
 ```
-B=http://localhost:8080/ops
+B=http://localhost:8080/api/ops
 curl -X PUT  $B/autoscaler -H 'content-type: application/json' -d '{"mode":"pinned"}'
 curl -X POST $B/load       -H 'content-type: application/json' -d '{"profile":"ramp"}'
 curl "$B/metrics?minutes=1"
@@ -241,7 +241,7 @@ curl -X DELETE $B/load
 - The service keeps no state. The k6 Job and the autoscaler object are the
   state, so `make load-start`, `make pin`, `make measure` and this API can be
   mixed freely and always agree.
-- A second `POST /ops/load` during a run is refused with 409 and the details
+- A second `POST /api/ops/load` during a run is refused with 409 and the details
   of the run in progress; it does not replace it. A finished run is cleared
   away by the next start.
 - It creates the Job from `load/job.yaml`, which is copied into the image, so
@@ -254,6 +254,44 @@ curl -X DELETE $B/load
 - No access control, by design: it only ever runs on the demo machine.
 - If Kubernetes or Prometheus cannot be reached, the answer is a 502 that
   names which one.
+
+## Web app
+
+`web/` is a Vite, React and TypeScript app, built into an nginx image and
+served from the cluster behind the same ingress as the APIs. Both pages are
+placeholders for now; each shows one live reading from its API to prove the
+connection.
+
+| URL | Page |
+|---|---|
+| `http://localhost:8080/` | Search form |
+| `http://localhost:8080/ops` | Ops page |
+
+```
+make deploy      # rebuild all three images and roll them out
+make web-dev     # live reload on http://localhost:5173, using the cluster's APIs
+make web-check   # type-check and build on the host
+```
+
+One URL serves everything, so the browser never makes a cross-origin call
+and there is no CORS setup:
+
+| Path | Goes to |
+|---|---|
+| `/prices` | pricing service |
+| `/api/ops` | ops service |
+| everything else | web app |
+
+- **Theme:** `web/src/theme.ts` holds the brand name and every color. No
+  other file names a color; CSS reads them as `var(--color-...)`. The brand
+  name, Kestrel Travel, is a neutral placeholder.
+- **Refresh works on any route.** nginx serves the app for any path that is
+  not a file, and the app's router shows the page.
+- **Development:** `make web-dev` proxies `/prices` and `/api` to the
+  cluster, so the cluster must be up. It needs Node on the host; the image
+  build does not.
+- The ops API lives under `/api/ops`, not `/ops`, so that `/ops` can be the
+  page.
 
 ## Price model
 
@@ -310,7 +348,7 @@ curl 'localhost:8000/prices/low-days?location=LIS&month=2027-03'
 ## Layout
 
 ```
-web/           React app (search form and ops page)
+web/           React app (search form and ops page), served by nginx
 pricing-api/   FastAPI pricing service
 ops-api/       FastAPI ops service: load runs, autoscaler toggle, chart data
 model/         Training script and committed ONNX file

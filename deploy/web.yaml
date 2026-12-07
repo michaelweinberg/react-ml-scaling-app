@@ -1,0 +1,85 @@
+# Web app: the built React app served by nginx, and the ingress rule that
+# makes it the default for the cluster URL.
+# Applied by `make up`. The image is built locally and loaded into minikube,
+# so it is never pulled from a registry.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: travel-demo
+  labels:
+    app: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: web
+          image: web:latest
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            # Static files only, but with its own CPU so the pages still load
+            # while the pricing service is saturated.
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: travel-demo
+  labels:
+    app: web
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# Everything that is not an API goes to the web app, including its
+# client-side routes (/ and /ops). The longer API prefixes win:
+#   /prices   pricing service  (deploy/pricing-api.yaml)
+#   /api/ops  ops service      (deploy/ops-api.yaml)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: travel-demo
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  name: http
