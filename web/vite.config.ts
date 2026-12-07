@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 // `npm run dev` serves the app on localhost:5173 and forwards API calls to
@@ -9,9 +9,12 @@ const cluster = process.env.CLUSTER_URL ?? 'http://localhost:8080';
 export default defineConfig({
   plugins: [react()],
   server: {
+    // The city list is read from ../model/destinations.json.
+    fs: { allow: ['..'] },
     proxy: {
       '/prices': cluster,
       '/api': cluster,
     },
   },
+  test: { environment: 'jsdom' },
 });

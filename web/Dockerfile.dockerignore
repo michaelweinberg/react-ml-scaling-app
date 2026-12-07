@@ -7,3 +7,4 @@
 !web/vite.config.ts
 !web/nginx.conf
 !web/src
+!model/destinations.json

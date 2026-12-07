@@ -19,6 +19,8 @@ export const theme = {
     text: '#1d2430',
     textMuted: '#5d6675',
     textOnAccent: '#ffffff',
+    // Under popovers
+    shadow: 'rgba(29, 36, 48, 0.16)',
     // Brand
     accent: '#1f6f6b',
     accentStrong: '#17524f',

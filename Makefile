@@ -17,7 +17,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
-	pricing-test pricing-image pricing-run ops-test ops-image web-image web-dev web-check deploy pin autoscale \
+	pricing-test pricing-image pricing-run ops-test ops-image web-image web-dev web-check web-test deploy pin autoscale \
 	prometheus queries load-config load-start load-stop load-logs measure
 
 help:
@@ -40,6 +40,7 @@ help:
 	@echo "make ops-image      build the ops-api container image"
 	@echo "make web-dev        run the web app on localhost:5173 with live reload, using the cluster's APIs"
 	@echo "make web-check      type-check and build the web app on the host"
+	@echo "make web-test       run the web app's tests on the host"
 	@echo "make web-image      build the web container image"
 	@echo "make pricing-run    run the image on localhost:8000 (SCORE_REPEATS=N to raise CPU per request)"
 
@@ -147,6 +148,9 @@ web-dev: web/node_modules
 
 web-check: web/node_modules
 	cd web && npm run build
+
+web-test: web/node_modules
+	cd web && npm test
 
 # Prometheus server plus kube-state-metrics, scraping the pricing pods every
 # 5 s. See deploy/helm/prometheus-values.yaml.
