@@ -67,7 +67,7 @@ kubectl --context travel-demo -n travel-demo get hpa pricing-api --watch
 
 The two modes are the same autoscaler with a different `maxReplicas`. These are
 the exact commands behind `make pin` and `make autoscale`, and the ops service
-will make the same patches:
+makes the same patches:
 
 ```
 kubectl --context travel-demo -n travel-demo patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":1}}'
@@ -135,7 +135,7 @@ make measure mode=autoscale
 
 Keep the laptop awake and plugged in for the demo. If it sleeps mid-run the
 cluster freezes and the charts stop; `make measure` prevents sleep on macOS,
-but `make load-start` and the ops page do not.
+but `make load-start` and the ops service do not.
 
 ## Metrics
 
@@ -152,8 +152,8 @@ kube-state-metrics, nothing else. No Grafana, alertmanager or node exporter.
 - Inside the cluster it is at `http://prometheus-server.travel-demo.svc`. It is
   not exposed through the ingress.
 
-The four queries the ops page charts are saved in `ops-api/queries.json`, for
-the ops service to relay:
+The four queries the ops page charts are saved in `ops-api/queries.json`, and
+the ops service relays them (`GET /ops/metrics`):
 
 | Name | Meaning |
 |---|---|
@@ -204,6 +204,56 @@ make queries                          # what Prometheus sees right now
   calendar gives up.
 - The k6 pod is capped at 2 cores. If `kubectl top pod` shows it at the cap,
   it cannot hold its rate and the charts are not trustworthy.
+
+## Ops service
+
+`ops-api/` is a second FastAPI service, behind the same ingress at `/ops`. It
+is what the ops page will call. It runs in its own pod with its own CPU, so
+the controls keep answering while the pricing service is saturated.
+
+```
+make ops-test     # run the tests (fake Kubernetes and Prometheus, no cluster needed)
+make deploy       # rebuild both images and roll them out
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /ops/load` | Is a run in progress? `state` is `idle`, `running`, `finished` or `failed`. |
+| `POST /ops/load` | Start a run. Body `{"profile": "ramp", "rps": 60}`; both optional, those are the defaults. 409 if a run is in progress. |
+| `DELETE /ops/load` | Stop the run. Safe to call when nothing is running. |
+| `GET /ops/autoscaler` | Current mode, `pinned` or `autoscale`, with current and desired replicas. |
+| `PUT /ops/autoscaler` | Switch mode. Body `{"mode": "pinned"}` or `{"mode": "autoscale"}`. |
+| `GET /ops/metrics?minutes=5&step=5` | The four chart queries as time series: `series.<name>.points` is a list of `[unix seconds, value]`. |
+| `GET /ops/healthz` | Probes. |
+
+The whole demo with curl:
+
+```
+B=http://localhost:8080/ops
+curl -X PUT  $B/autoscaler -H 'content-type: application/json' -d '{"mode":"pinned"}'
+curl -X POST $B/load       -H 'content-type: application/json' -d '{"profile":"ramp"}'
+curl "$B/metrics?minutes=1"
+curl -X PUT  $B/autoscaler -H 'content-type: application/json' -d '{"mode":"autoscale"}'
+curl $B/autoscaler          # replicas rise over the next minute
+curl -X DELETE $B/load
+```
+
+- The service keeps no state. The k6 Job and the autoscaler object are the
+  state, so `make load-start`, `make pin`, `make measure` and this API can be
+  mixed freely and always agree.
+- A second `POST /ops/load` during a run is refused with 409 and the details
+  of the run in progress; it does not replace it. A finished run is cleared
+  away by the next start.
+- It creates the Job from `load/job.yaml`, which is copied into the image, so
+  a change to that file needs `make deploy`. The k6 script itself is still
+  read from the ConfigMap.
+- Permissions (`deploy/ops-api.yaml`): a Role in the `travel-demo` namespace
+  only. It may create Jobs, get and delete the Job named `k6-load`, and get
+  and patch the autoscaler named `pricing-api`. Nothing else: no pods, no
+  secrets, no other namespace.
+- No access control, by design: it only ever runs on the demo machine.
+- If Kubernetes or Prometheus cannot be reached, the answer is a 502 that
+  names which one.
 
 ## Price model
 
@@ -262,7 +312,7 @@ curl 'localhost:8000/prices/low-days?location=LIS&month=2027-03'
 ```
 web/           React app (search form and ops page)
 pricing-api/   FastAPI pricing service
-ops-api/       FastAPI ops service (so far: the Prometheus queries)
+ops-api/       FastAPI ops service: load runs, autoscaler toggle, chart data
 model/         Training script and committed ONNX file
 load/          k6 script (three profiles) and its Job template
 deploy/        Kubernetes manifests (plain YAML), and helm values for Prometheus

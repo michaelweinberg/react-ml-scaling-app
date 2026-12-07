@@ -17,7 +17,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
-	pricing-test pricing-image pricing-run deploy pin autoscale \
+	pricing-test pricing-image pricing-run ops-test ops-image deploy pin autoscale \
 	prometheus queries load-config load-start load-stop load-logs measure
 
 help:
@@ -36,6 +36,8 @@ help:
 	@echo "make model-test  check the committed model loads, scores and reproduces"
 	@echo "make pricing-test   run the pricing-api contract tests"
 	@echo "make pricing-image  build the pricing-api container image"
+	@echo "make ops-test       run the ops-api tests"
+	@echo "make ops-image      build the ops-api container image"
 	@echo "make pricing-run    run the image on localhost:8000 (SCORE_REPEATS=N to raise CPU per request)"
 
 check-tools:
@@ -119,6 +121,13 @@ pricing-test:
 pricing-image:
 	docker build -f pricing-api/Dockerfile -t pricing-api .
 
+ops-test:
+	cd ops-api && uv run --frozen pytest -q
+
+# Also built from the repository root: the image includes load/job.yaml.
+ops-image:
+	docker build -f ops-api/Dockerfile -t ops-api .
+
 # Prometheus server plus kube-state-metrics, scraping the pricing pods every
 # 5 s. See deploy/helm/prometheus-values.yaml.
 prometheus:
@@ -133,14 +142,16 @@ prometheus:
 queries:
 	@python3 ops-api/check_queries.py --context $(PROFILE) --namespace $(NAMESPACE)
 
-# Build on the host, copy the image into the cluster, apply, and restart the
-# pods so they pick up the new image (the tag does not change).
-deploy: pricing-image
+# Build on the host, copy the images into the cluster, apply, and restart the
+# pods so they pick up the new images (the tags do not change).
+deploy: pricing-image ops-image
 	$(MINIKUBE) image load pricing-api:latest
+	$(MINIKUBE) image load ops-api:latest
 	$(KUBECTL) apply -f deploy/
 	@$(MAKE) --no-print-directory load-config
-	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api
+	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/pricing-api deployment/ops-api
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/pricing-api --timeout=180s
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/ops-api --timeout=180s
 
 # Load runs: a k6 Job inside the cluster, aimed at the ingress.
 profile ?= ramp

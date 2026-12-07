@@ -1,0 +1,143 @@
+# Ops service: ServiceAccount and permissions, Deployment, Service and Ingress.
+# Applied by `make up`. The image is built locally and loaded into minikube,
+# so it is never pulled from a registry.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ops-api
+  namespace: travel-demo
+---
+# A Role, not a ClusterRole: these permissions exist in this namespace only.
+# Each rule is the least the service needs. Kubernetes cannot limit `create`
+# by name, so the first rule allows creating any Job here; the rest are tied
+# to the one Job and the one autoscaler by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ops-api
+  namespace: travel-demo
+rules:
+  # Start a load run.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create"]
+  # See whether a run is in progress, and stop it.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: ["k6-load"]
+    verbs: ["get", "delete"]
+  # Read and switch the autoscaler mode.
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    resourceNames: ["pricing-api"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ops-api
+  namespace: travel-demo
+subjects:
+  - kind: ServiceAccount
+    name: ops-api
+    namespace: travel-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ops-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops-api
+  namespace: travel-demo
+  labels:
+    app: ops-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ops-api
+  template:
+    metadata:
+      labels:
+        app: ops-api
+    spec:
+      serviceAccountName: ops-api
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: ops-api
+          image: ops-api:latest
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: PROMETHEUS_URL
+              value: http://prometheus-server
+            # Keep in step with maxReplicas in deploy/pricing-api.yaml.
+            - name: AUTOSCALE_MAX_REPLICAS
+              value: "8"
+          resources:
+            # Its own guaranteed CPU, separate from the pricing pods, so the
+            # controls answer while the pricing service is saturated.
+            requests:
+              cpu: 100m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 192Mi
+          startupProbe:
+            httpGet:
+              path: /ops/healthz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /ops/healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /ops/healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ops-api
+  namespace: travel-demo
+  labels:
+    app: ops-api
+spec:
+  selector:
+    app: ops-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+# /ops goes to the ops service; /prices goes to the pricing service
+# (deploy/pricing-api.yaml); / is left for the web app.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ops-api
+  namespace: travel-demo
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /ops
+            pathType: Prefix
+            backend:
+              service:
+                name: ops-api
+                port:
+                  name: http

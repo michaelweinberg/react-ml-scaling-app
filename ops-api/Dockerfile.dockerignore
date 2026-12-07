@@ -1,0 +1,7 @@
+# The build context is the repository root; send only what the image needs.
+*
+!ops-api/pyproject.toml
+!ops-api/uv.lock
+!ops-api/main.py
+!ops-api/queries.json
+!load/job.yaml

@@ -1,0 +1,20 @@
+[project]
+name = "ops-api"
+version = "0.1.0"
+description = "FastAPI service behind the ops page: load runs, the autoscaler toggle and chart data"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "httpx2",
+    "pyyaml",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
