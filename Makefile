@@ -251,7 +251,7 @@ smoke:
 # See DEMO.md.
 run ?= $(shell date +%Y%m%d-%H%M%S)
 rehearse: demo-reset
-	@$(KEEP_AWAKE) node demo/rehearse.mjs --url http://localhost:$(HTTP_PORT) --out demo/out/$(run) --record
+	@$(KEEP_AWAKE) node demo/rehearse.mjs --url http://localhost:$(HTTP_PORT) --out demo/out/$(run) --record --clean-charts
 
 pricing-run: pricing-image
 	docker run --rm -p 8000:8000 -e SCORE_REPEATS=$(SCORE_REPEATS) pricing-api

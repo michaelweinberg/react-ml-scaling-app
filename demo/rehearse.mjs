@@ -20,6 +20,9 @@
 // clean, 1 if not. Readings are the ones the ops page charts draw, fetched
 // from the same ops API.
 //
+// With --clean-charts, it first waits (up to about 6 minutes) until no earlier
+// run is left on the ops page's charts, so a recording starts from flat lines.
+//
 // With --record, the screen is captured and written to <out>/recording.mp4,
 // encoded by ffmpeg if it is installed and otherwise, on macOS, by
 // encode-recording.swift. A dot stands in for the mouse pointer, which a
@@ -39,6 +42,7 @@ const { values: args } = parseArgs({
     url: { type: 'string', default: 'http://localhost:8080' },
     out: { type: 'string', default: 'demo/out/run' },
     record: { type: 'boolean', default: false },
+    'clean-charts': { type: 'boolean', default: false }, // first wait for earlier runs to leave the charts
     limit: { type: 'string', default: '510' }, // seconds: the 8 minute script, plus 30 s of slack
   },
 });
@@ -60,8 +64,8 @@ fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(path.join(OUT, 'frames'), { recursive: true });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const started = Date.now();
-const seconds = () => (Date.now() - started) / 1000;
+let startedAt = Date.now(); // reset once any wait for clean charts is over
+const seconds = () => (Date.now() - startedAt) / 1000;
 const clock = (s = seconds()) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const lines = [];
 function log(text) {
@@ -224,6 +228,28 @@ async function clickButton(group, text) {
   await click(`[data-rehearse=${JSON.stringify(text)}]`, `the ${text} button`);
 }
 
+/**
+ * Open the calendar and time, inside the page, how long it shows "Checking
+ * prices" before it settles (with or without low-price days). In ms.
+ */
+async function openCalendarTimed() {
+  await evaluate(`(() => {
+    delete window.__settledMs;
+    ${q('.dates button.field-box')}.addEventListener('click', () => {
+      const opened = performance.now();
+      const look = () => {
+        if (document.querySelector('.calendar') && !document.querySelector('.calendar-checking')) {
+          window.__settledMs = Math.round(performance.now() - opened);
+        } else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, { once: true });
+  })()`);
+  await click('.dates button.field-box', 'the dates field');
+  await waitFor('window.__settledMs !== undefined', 5_000, 'the calendar to stop checking prices');
+  return evaluate('window.__settledMs');
+}
+
 async function pickCity(name) {
   await click('input[role=combobox]', 'the city field');
   await type(name);
@@ -255,6 +281,21 @@ try {
     throw new Error('Not at the starting state (pinned, one replica, no load run). Run `make demo-reset` first.');
   }
 
+  if (args['clean-charts']) {
+    const quiet = async () => {
+      const { series } = await api('/api/ops/metrics?minutes=6&step=10');
+      const flat = (name, most) => series[name].points.every((point) => (point[1] ?? 0) <= most);
+      return flat('requestsPerSecond', 0.5) && flat('replicaCount', 1);
+    };
+    const from = Date.now();
+    while (!(await quiet())) {
+      if (Date.now() - from > 420_000) throw new Error('The charts still show an earlier run after 7 minutes.');
+      await sleep(10_000);
+    }
+    console.log(`Charts are clear of earlier runs (waited ${Math.round((Date.now() - from) / 1000)} s).`);
+  }
+  startedAt = Date.now();
+
   await send('Page.navigate', { url: `${URL_BASE}/` });
   await waitFor(q('input[role=combobox]'), 15_000, 'the search form');
   if (args.record) {
@@ -265,10 +306,9 @@ try {
   log('Step 1: search form');
   await talk(8, 'introduce the search form');
   await pickCity('Lisbon');
-  await click('.dates button.field-box', 'the dates field');
-  const idleMs = await waitFor(q('td.low-price'), 5_000, 'low-price days in the calendar');
+  const idleMs = await openCalendarTimed();
   const marked = await evaluate(`document.querySelectorAll('td.low-price').length`);
-  check('low-price days are marked', marked > 0, `${marked} days marked ${idleMs} ms after opening the calendar`);
+  check('low-price days are marked', marked > 0, `${marked} days marked, ${idleMs} ms after opening the calendar`);
   await screenshot('1-calendar');
   await talk(10, 'point out the low-price days; each month view is one model call');
   await click('.rdp-button_next', 'next month');
@@ -304,9 +344,9 @@ try {
     log(`  pinned ${pinnedAt().toFixed(0)} s: ${show(now)}`);
     if (contrastAt === null && now.p95 > P95_BAD && now.errors > ERRORS_BAD) {
       contrastAt = pinnedAt();
-      await screenshot('2-pinned-overloaded');
     }
   }
+  await screenshot('2-pinned-overloaded');
   check(
     'pinned: p95 above 1 s and errors above 5%',
     contrastAt !== null,
@@ -318,18 +358,15 @@ try {
   // The search form, while the one pod is overloaded.
   await click('.site-nav a[href="/"]', 'the Search link');
   await pickCity('Tokyo');
-  await click('.dates button.field-box', 'the dates field');
-  const opened = Date.now();
-  await waitFor(`${q('.calendar')} && !${q('.calendar-checking')}`, 5_000, 'the calendar to stop checking prices');
-  const sluggishMs = Date.now() - opened;
+  const sluggishMs = await openCalendarTimed();
   const markedUnderLoad = await evaluate(`document.querySelectorAll('td.low-price').length`);
   await screenshot('2-form-under-load');
   check(
-    'search form is visibly sluggish under load',
+    'search form is visibly degraded under load',
     sluggishMs > Math.max(500, 3 * idleMs) || markedUnderLoad === 0,
     markedUnderLoad === 0
-      ? `no prices: the calendar stopped waiting after ${sluggishMs} ms with no days marked (idle: ${marked} days in ${idleMs} ms)`
-      : `prices took ${sluggishMs} ms (idle: ${idleMs} ms)`,
+      ? `no low-price days: the calendar settled without them after ${sluggishMs} ms (idle: ${marked} days in ${idleMs} ms)`
+      : `low-price days took ${sluggishMs} ms (idle: ${idleMs} ms)`,
   );
   const usable = await evaluate(`!document.querySelector('td:not(.rdp-disabled) button.rdp-day_button')?.disabled`);
   check('calendar stays usable under load', usable, usable ? 'days can still be picked, no error shown' : 'days are disabled');

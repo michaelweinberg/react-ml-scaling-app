@@ -33,7 +33,7 @@ make smoke
 
 Times are from the scripted rehearsals; see [Rehearsals](#rehearsals).
 
-### 1. The search form (about 45 seconds)
+### 1. The search form (about 30 seconds)
 
 Do: pick **Lisbon**, open the dates field, step to next month, pick a depart
 and a return day, press **Search**.
@@ -46,7 +46,7 @@ Say:
 - The model is a stand-in. What it predicts does not matter today; how the
   service behaves under load does.
 
-### 2. One replica under load (about 2 minutes 20 seconds)
+### 2. One replica under load (about 2 minutes 15 seconds)
 
 Do: on the ops page, with **Pinned to 1** selected, press **Start** on the
 **Ramp** profile. Traffic climbs for a minute to 60 requests a second.
@@ -64,8 +64,10 @@ passes 5%. Say:
 - This is what running out of capacity looks like. The service is slow, and
   it is turning requests away rather than falling over.
 
-Do: switch to the search tab, pick a city, open the calendar. It opens at
-once, but the low-price days are late or missing.
+Do: about 1 minute 40 seconds into the run, switch to the search tab, pick a
+city and open the calendar. It opens at once, with no low-price days. In
+both rehearsals the overloaded pod turned the request away immediately, so
+expect missing prices rather than a visible wait.
 
 Say:
 
@@ -74,7 +76,7 @@ Say:
 
 Do: back on the ops page, press **Stop**.
 
-### 3. Autoscaling on, same load (about 3 minutes)
+### 3. Autoscaling on, same load (about 2 minutes 55 seconds)
 
 Do: select **1 to 8**, then press **Start** on the same **Ramp** profile.
 
@@ -84,28 +86,33 @@ Say:
   add copies when the existing ones are busy.
 - Watch the replicas chart.
 
-Replicas step up from about 30 seconds in. There is a short rough patch while
-the first new copies start. Say so before it happens:
+A second copy appears within seconds, because the autoscaler has just seen
+the busy pod from step 2. That is not enough for the ramp: from about 50
+seconds in there is a rough patch of about 45 seconds, with latency near
+0.8 seconds and up to a third of requests failing, while more copies start.
+Say so before it happens:
 
-- New copies take around half a minute to come up, so you will see a brief
-  bump first. That delay is the real cost of scaling on demand.
+- New copies take around half a minute to come up, so you will see a bump
+  first. That delay is the real cost of scaling on demand.
 
-By about 90 seconds into the peak the latency badge is green (under 200 ms)
-and errors are at zero. Say:
+By about 1 minute 35 seconds into the run (35 seconds after traffic reaches
+its peak) the latency badge is green, under 200 ms, and errors are at zero,
+with 4 copies running and 6 or 7 a little later. Say:
 
 - Same 60 requests a second that broke one copy. Now latency is flat and
   nothing is failing.
 
-### 4. Stop the load (about 1 minute 30 seconds)
+### 4. Stop the load (about 1 minute 40 seconds)
 
-Do: press **Stop**.
+Do: about 2 minutes 45 seconds into the run, press **Stop**.
 
 Say:
 
 - Traffic is gone, so the extra copies are no longer needed. After about a
   minute the platform removes them, and you stop paying for them.
 
-Replicas step back down to 1. End on that chart.
+Replicas step back down to 1, 90 to 100 seconds after the stop. End on that
+chart.
 
 ## If asked
 
@@ -144,3 +151,47 @@ product.
 - **A run misbehaves:** `make demo-reset`, wait for one replica, start again.
 - **The cluster is unusable:** play the fallback recording and narrate over
   it with the same talking points.
+
+## Fallback recording
+
+`demo/fallback-recording.mp4`: 7 minutes 23 seconds, 1920x1080, 13 MB, no
+sound. It is the second rehearsal below, recorded on 2026-12-08, and follows
+the running order above step for step. A grey dot stands in for the mouse
+pointer.
+
+It is an ordinary video file on the demo laptop and plays without the
+cluster. It is not in git (the file is ignored), so copy it to wherever else
+it should live before the day. To make a new one, for example after a
+rebrand:
+
+```
+make rehearse run=my-run    # about 8 minutes, plus up to 6 waiting for clear charts
+cp demo/out/my-run/recording.mp4 demo/fallback-recording.mp4
+```
+
+## Rehearsals
+
+`make rehearse` runs `make demo-reset`, then plays the running order through
+the real pages in a headless browser, with pauses where the presenter talks.
+It checks each step, times it, and saves a log, screenshots and a recording
+under `demo/out/`. It exits non-zero unless the run is clean: every check
+passes, no error banner appears on the ops page, and it fits in 8 minutes 30
+seconds.
+
+It proves that the system and the timings hold. It is not a person
+presenting: the pauses add up to about a minute of talking, so say the
+talking points aloud against the recording at least once.
+
+Two consecutive runs on the demo laptop on 2026-12-08, both clean:
+
+| | Rehearsal 1 | Rehearsal 2 |
+|---|---|---|
+| Total time | 7:11 | 7:21 |
+| Step 1: low-price days marked | 8 days, 65 ms after opening | 8 days, 48 ms |
+| Step 2: p95 over 1 s and errors over 5% on screen | 30 s into the run | 30 s into the run |
+| Step 2: worst p95 and error rate | 1428 ms, 83% | 1733 ms, 86% |
+| Step 2: search form under load | no low-price days, days still pickable, no error | the same |
+| Step 3: most replicas | 6 | 7 |
+| Step 3: on target (p95 under 200 ms, errors under 1%) from | 25 s into the peak | 35 s into the peak |
+| Step 3: reading 90 s into the peak | 39 ms, 0.0% | 27 ms, 0.0% |
+| Step 4: back to 1 replica | 90 s after the stop | 100 s after the stop |

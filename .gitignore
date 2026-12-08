@@ -6,3 +6,4 @@ node_modules/
 dist/
 # Rehearsal output: logs, screenshots and the recording (see DEMO.md)
 demo/out/
+demo/fallback-recording.mp4

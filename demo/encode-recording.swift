@@ -92,3 +92,10 @@ let done = DispatchSemaphore(value: 0)
 writer.finishWriting { done.signal() }
 done.wait()
 guard writer.status == .completed else { fail("did not finish: \(writer.error?.localizedDescription ?? "unknown error")") }
+
+// Optimizing for network use leaves a temporary copy beside the output.
+let folder = outURL.deletingLastPathComponent()
+for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+where name.hasPrefix(outURL.lastPathComponent + ".sb-") {
+    try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+}
