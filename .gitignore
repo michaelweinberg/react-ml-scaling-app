@@ -4,3 +4,5 @@ __pycache__/
 node_modules/
 .DS_Store
 dist/
+# Rehearsal output: logs, screenshots and the recording (see DEMO.md)
+demo/out/
