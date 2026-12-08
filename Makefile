@@ -18,7 +18,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
 	pricing-test pricing-image pricing-run ops-test ops-image web-image web-dev web-check web-test deploy pin autoscale \
-	prometheus queries load-config load-start load-stop load-logs measure
+	prometheus queries load-config load-start load-stop load-logs measure demo-reset smoke
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
@@ -30,6 +30,8 @@ help:
 	@echo "make queries  print the current value of the four ops page queries"
 	@echo "make pin        before mode: autoscaler pinned to 1 replica"
 	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
+	@echo "make demo-reset  back to the demo's starting state: no load run, autoscaler pinned, one pricing pod"
+	@echo "make smoke   check that everything the demo needs is working"
 	@echo "make down    stop and delete the cluster"
 	@echo "make status  show cluster, addon and node state"
 	@echo "make model   retrain the price model and rewrite model/price_model.onnx"
@@ -96,7 +98,9 @@ up: docker-up
 		sleep 3; \
 	done
 	@$(KUBECTL) top nodes
-	@$(MAKE) --no-print-directory prometheus deploy
+	@# Leave the cluster as the demo starts, and prove it works. A failed
+	@# smoke check fails `make up`.
+	@$(MAKE) --no-print-directory prometheus deploy demo-reset smoke
 	@echo "Cluster '$(PROFILE)' is up. Namespace: $(NAMESPACE)."
 	@echo "Search form: http://localhost:$(HTTP_PORT)/   Ops page: http://localhost:$(HTTP_PORT)/ops"
 
@@ -218,6 +222,27 @@ pin:
 
 autoscale:
 	$(KUBECTL) -n $(NAMESPACE) patch hpa pricing-api --type merge -p '{"spec":{"maxReplicas":8}}'
+
+# The demo's starting state (demo script step 2): no load run, autoscaler
+# pinned, one pricing pod. Safe to run at any time, including mid-run.
+# The scale to 1 is explicit because the autoscaler, left to itself, waits
+# out its one minute scale-down window. Chart history is kept: the previous
+# run scrolls off the ops page's 6 minute window on its own.
+demo-reset: load-stop pin
+	$(KUBECTL) -n $(NAMESPACE) scale deployment pricing-api --replicas=1
+	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/pricing-api --timeout=180s
+	@echo "Waiting for the extra pricing pods to go..."
+	@tries=0; \
+	until [ "$$($(KUBECTL) -n $(NAMESPACE) get pods -l app=pricing-api --no-headers 2>/dev/null | wc -l)" -eq 1 ]; do \
+		tries=$$((tries + 1)); \
+		if [ $$tries -ge 60 ]; then echo "pricing-api did not settle at one pod within 2 minutes"; exit 1; fi; \
+		sleep 2; \
+	done
+	@echo "Reset: no load run, autoscaler pinned to 1, one pricing pod."
+
+# Also the last step of `make up`. See deploy/smoke_check.py for the checks.
+smoke:
+	@python3 deploy/smoke_check.py --url http://localhost:$(HTTP_PORT) --context $(PROFILE) --namespace $(NAMESPACE)
 
 pricing-run: pricing-image
 	docker run --rm -p 8000:8000 -e SCORE_REPEATS=$(SCORE_REPEATS) pricing-api

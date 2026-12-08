@@ -25,16 +25,37 @@ small, and `make up` stops with a message if so.
 ## Cluster
 
 ```
-make up       # start the cluster
-make status   # show cluster, namespaces and node metrics
-make down     # stop and delete the cluster
+make up          # start the cluster, ending in the demo's starting state and a smoke check
+make demo-reset  # back to the demo's starting state, between runs
+make smoke       # check that everything the demo needs is working
+make status      # show cluster, namespaces and node metrics
+make down        # stop and delete the cluster
 ```
 
 `make up` starts the Docker daemon if needed, then starts a minikube cluster on
 the Docker driver with 8 cores and 8 GB, enables the ingress and metrics-server
 addons, creates the `travel-demo` namespace, installs Prometheus from its helm
 chart, builds the pricing image, loads it into the cluster and applies
-everything in `deploy/`. It is safe to rerun.
+everything in `deploy/`. It then runs `make demo-reset` and `make smoke`, so
+it ends pinned to one replica, and it fails if the smoke check fails. It is
+safe to rerun.
+
+**`make demo-reset`** returns the cluster to where the demo script starts:
+any load run stopped and removed, the autoscaler pinned to one replica, and
+the pricing service back at one pod. Run it between rehearsals; it takes a
+few seconds and is safe mid-run. It does not clear chart history: the
+previous run scrolls off the ops page's 6 minute window on its own.
+
+**`make smoke`** (`deploy/smoke_check.py`) makes five checks and exits
+non-zero, naming the ones that failed, if any does not pass within 2 minutes:
+
+| Check | Passes when |
+|---|---|
+| pricing | the low-days endpoint answers through the ingress with dates |
+| ops API | the ops service answers and can read the autoscaler |
+| web app | `/` and `/ops` serve the app |
+| Prometheus | every pricing pod is a scrape target and is up |
+| autoscaler | the autoscaler reports a CPU reading for the pricing pods |
 
 Everything is served at one URL, **http://localhost:8080**, which is the
 cluster's ingress published on the host. No `minikube tunnel` is needed.
