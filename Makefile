@@ -18,7 +18,7 @@ KUBECTL  := kubectl --context $(PROFILE)
 .DEFAULT_GOAL := help
 .PHONY: help up down status check-tools docker-up model model-test \
 	pricing-test pricing-image pricing-run ops-test ops-image web-image web-dev web-check web-test deploy pin autoscale \
-	prometheus queries load-config load-start load-stop load-logs measure demo-reset smoke
+	prometheus queries load-config load-start load-stop load-logs measure demo-reset smoke rehearse
 
 help:
 	@echo "make up      start minikube ($(CPUS) cores, $(MEMORY_MB) MB) and deploy everything to http://localhost:$(HTTP_PORT)"
@@ -31,6 +31,7 @@ help:
 	@echo "make pin        before mode: autoscaler pinned to 1 replica"
 	@echo "make autoscale  after mode: autoscaler free to use 1 to 8 replicas"
 	@echo "make demo-reset  back to the demo's starting state: no load run, autoscaler pinned, one pricing pod"
+	@echo "make rehearse  run the whole demo script in a headless browser, check each step and record it (about 8 minutes)"
 	@echo "make smoke   check that everything the demo needs is working"
 	@echo "make down    stop and delete the cluster"
 	@echo "make status  show cluster, addon and node state"
@@ -243,6 +244,14 @@ demo-reset: load-stop pin
 # Also the last step of `make up`. See deploy/smoke_check.py for the checks.
 smoke:
 	@python3 deploy/smoke_check.py --url http://localhost:$(HTTP_PORT) --context $(PROFILE) --namespace $(NAMESPACE)
+
+# The demo script in PLAN.md, driven through the real pages in headless
+# Chrome from the starting state, with each step checked and timed. Writes a
+# log, screenshots and (with ffmpeg installed) recording.mp4 to demo/out/<run>.
+# See DEMO.md.
+run ?= $(shell date +%Y%m%d-%H%M%S)
+rehearse: demo-reset
+	@$(KEEP_AWAKE) node demo/rehearse.mjs --url http://localhost:$(HTTP_PORT) --out demo/out/$(run) --record --clean-charts
 
 pricing-run: pricing-image
 	docker run --rm -p 8000:8000 -e SCORE_REPEATS=$(SCORE_REPEATS) pricing-api

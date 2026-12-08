@@ -27,6 +27,7 @@ small, and `make up` stops with a message if so.
 ```
 make up          # start the cluster, ending in the demo's starting state and a smoke check
 make demo-reset  # back to the demo's starting state, between runs
+make rehearse    # play the whole demo script in a headless browser, check and record it (see DEMO.md)
 make smoke       # check that everything the demo needs is working
 make status      # show cluster, namespaces and node metrics
 make down        # stop and delete the cluster
@@ -137,6 +138,23 @@ can take. Three consecutive runs of each mode, all numbers from Prometheus:
 | Autoscaled, p95 from 90 s into the peak | under 200 ms | 24 ms | 25 ms | 25 ms |
 | Autoscaled, errors from 90 s into the peak | under 1% | 0.0% | 0.0% | 0.0% |
 | Autoscaled, live readings on target after | 90 s of peak | 20 s | 20 s | 30 s |
+
+Re-checked on 2026-12-08 with the web app, ops service and Prometheus all
+sharing the cluster (ticket #15), one `make measure` run per mode. Nothing
+had drifted, so no setting changed:
+
+| Run | Target | 2026-12-08 |
+|---|---|---|
+| Pinned, p95 over the peak | above 1 s | 1335 ms |
+| Pinned, errors over the peak | above 5% | 83.5% |
+| Autoscaled, p95 from 90 s into the peak | under 200 ms | 24 ms |
+| Autoscaled, errors from 90 s into the peak | under 1% | 0.0% |
+
+k6 used at most 35m of its 2000m CPU cap and sent every request it was meant
+to, so the load generator is not starved.
+
+The demo's running order, talking points, rehearsal results and the fallback
+recording are in [DEMO.md](DEMO.md).
 
 - **Scale-up:** the second pod was serving 30 to 40 s into the run, then 4
   pods, then 6. It never needed more than 6 of the 8.
@@ -424,6 +442,8 @@ ops-api/       FastAPI ops service: load runs, autoscaler toggle, chart data
 model/         Training script and committed ONNX file
 load/          k6 script (three profiles) and its Job template
 deploy/        Kubernetes manifests (plain YAML), and helm values for Prometheus
+demo/          Scripted rehearsal of the demo, and the fallback recording (not in git)
+DEMO.md        Running order and talking points for the demo
 Makefile       make up, make down, make deploy, make pin, make autoscale, make queries,
                make load-start, make load-stop
 ```
